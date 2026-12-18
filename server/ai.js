@@ -24,7 +24,9 @@ import {
 } from "../shared/timeline.js";
 import { VIDEO_TYPES, videoTypeOf } from "../shared/presets.js";
 import { normalizeSpec, LAYER_TYPES, ICON_NAMES, EASES } from "../shared/custom.js";
-import { graphicContactSheet } from "./preview.js";
+import { graphicContactSheet, gradeContactSheet } from "./preview.js";
+import { isNeutral } from "../shared/color.js";
+import { loadLut } from "./media.js";
 import { APP_NAME } from "../shared/brand.js";
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
@@ -123,6 +125,21 @@ const OPERATIONS_SCHEMA = {
     },
     {
       type: "object",
+      description:
+        "Color grade video clips (like DaVinci Resolve primaries). clipId \"\" = every video clip. Values merge into the clip's current grade unless replace is true (replace with {} resets). " +
+        "grade fields: exposure (stops, -4..4), contrast (1 = neutral, 0..3), pivot (0.435), saturation (1 = neutral, 0..3), temperature (-1 cool..1 warm), tint (-1 green..1 magenta), highlights, shadows (-1..1), " +
+        "lift/gamma/gain/offset: {r,g,b,y} each -1..1 (r/g/b push that channel; y is the master level; lift = shadows, gamma = midtones, gain = highlights; small values like 0.02-0.15 are typical), " +
+        "curves: {y,r,g,b} lists of [x,y] points in 0..1 (include [0,0] and [1,1] ends unless lifting blacks/crushing whites), lut: {id: an imported LUT id, strength 0..1} or null.",
+      properties: {
+        op: { type: "string", enum: ["set_grade"] },
+        clipId: str,
+        grade: { type: "object" },
+        replace: { type: "boolean" },
+      },
+      required: ["op", "clipId", "grade"],
+    },
+    {
+      type: "object",
       description: "Change an existing graphic: pass `spec` to replace a custom animation's design (send the complete new spec), or `props` to change fields of a template graphic.",
       properties: {
         op: { type: "string", enum: ["update_graphic"] },
@@ -177,7 +194,7 @@ const PlanZ = z.object({
         add_text: ["start", "end", "text"], set_clip_volume: ["clipId", "volume"], set_clip_fit: ["clipId", "fit"],
         set_format: [], add_marker: ["time", "label"], clear_timeline: [],
         add_effect: ["type", "start", "end"], add_sound: ["sound", "time"], slow_motion: ["start", "end", "speed"],
-        freeze_frame: ["time", "duration"], set_clip_speed: ["clipId", "speed"], add_graphic: ["template"], update_graphic: ["clipId"],
+        freeze_frame: ["time", "duration"], set_clip_speed: ["clipId", "speed"], add_graphic: ["template"], update_graphic: ["clipId"], set_grade: ["grade"],
       }[o.op];
       if (!need) return ctx.addIssue({ code: "custom", message: `unknown op ${o.op}` });
       for (const k of need) if (o[k] == null) ctx.addIssue({ code: "custom", message: `${o.op} missing ${k}` });
@@ -239,7 +256,14 @@ Design rules, so it looks clean and professional:
 - Keep everything inside a safe margin (5% of the frame from each edge), aligned to a clear grid, with consistent spacing.
 - Motion: entrances of 0.3-0.6s with "out" or "back" easing, staggered by 0.05-0.15s; hold long enough to read (at least 1.5s); exit in 0.3-0.4s with "in" easing, or end cleanly. Avoid constant jitter; use float, pulse and spin subtly.
 - Overlays (callouts, cards, banners) should cover little of the frame; full-screen designs need a background layer.
-After you propose a custom animation, the editor renders frames of it over the video and shows them to you to review.`;
+After you propose a custom animation, the editor renders frames of it over the video and shows them to you to review.
+
+Color grading (set_grade), like a colorist working in DaVinci Resolve:
+- Correct first, then create a look: neutralize casts (temperature/tint or opposing wheel moves), set exposure and contrast so blacks sit just above 0 and highlights below clipping, then match clips shot together so cuts don't jump, then add the look the user asked for.
+- Be subtle. Typical moves: exposure ±0.1-0.5, contrast 1.05-1.25, saturation 0.85-1.25, wheels 0.02-0.12. Protect skin tones: don't push saturation or the gain wheel hard when people are on screen.
+- Common looks: "cinematic" (contrast ~1.15, slight teal shadows via lift b/g, warm highlights via gain r, saturation ~0.95, soft S-curve), "warm/golden" (temperature +0.2-0.35, gain r up a touch), "clean/bright" (exposure +0.2, contrast 1.05, saturation 1.1), "moody" (exposure -0.2, contrast 1.2, saturation 0.8, cool lift), black & white (saturation 0, contrast 1.2).
+- Imported LUTs are listed in <footage>.luts. Apply a creative LUT after correction, usually at 0.5-0.8 strength.
+- You judge color from the ungraded keyframes. After you propose a grade, the editor shows you before/after frames to check it.`;
 
 function r2(t) {
   return Math.round(t * 100) / 100;
@@ -305,6 +329,7 @@ async function buildContext(project, { playhead, selectedClipId }) {
         ...(speedOf(c) !== 1 ? { speed: speedOf(c) } : {}),
         ...(c.text ? { text: c.text } : {}),
         ...(c.effect ? { effect: c.effect.type, intensity: c.effect.intensity } : {}),
+        ...(c.grade && !isNeutral(c.grade) ? { grade: compactGrade(c.grade) } : {}),
         ...(c.graphic ? (c.graphic.template === "custom" ? { graphic: "custom", spec: c.graphic.spec } : { graphic: c.graphic.template, props: c.graphic.props || {} }) : {}),
         ...(c.mediaId && project.media.find((m) => m.id === c.mediaId)?.sfx ? { sound: project.media.find((m) => m.id === c.mediaId).sfx } : {}),
         ...(c.volume != null && c.volume !== 1 && !c.effect && !c.text ? { volume: c.volume } : {}),
@@ -449,7 +474,8 @@ export async function planEdit(project, { request, playhead = null, selectedClip
   // Footage block first: unchanged between requests unless media changes, so
   // it is cached (the breakpoint is on its last block).
   const imagesInfo = ctx.imageMedia.map(({ data, ...rest }) => rest);
-  const footage = [{ type: "text", text: `<footage>\n${JSON.stringify({ videos: ctx.footage, images: imagesInfo })}\n</footage>` }];
+  const luts = project.media.filter((m) => m.isLut).map((m) => ({ id: m.id, name: m.name, size: m.lutSize }));
+  const footage = [{ type: "text", text: `<footage>\n${JSON.stringify({ videos: ctx.footage, images: imagesInfo, luts })}\n</footage>` }];
   for (const im of ctx.imageMedia) {
     if (!im.data) continue;
     footage.push({ type: "text", text: `Image ${im.id} (${im.name}):` });
@@ -513,7 +539,15 @@ export async function planEdit(project, { request, playhead = null, selectedClip
   // Design review: render frames of any new or changed custom animations and
   // let Claude look at them once and refine the design.
   if (!dry.error && result.toolUseId) {
-    const review = await reviewCustomGraphics(project, dry.project, result.plan.operations);
+    const parts = [
+      ...((await reviewGrades(project, dry.project).catch(() => null)) || []),
+      ...((await reviewCustomGraphics(project, dry.project, result.plan.operations)) || []),
+    ];
+    const review = parts.length
+      ? parts.some((p) => p.type === "text" && p.text.startsWith("Review the frames"))
+        ? parts
+        : [...parts, { type: "text", text: "Check the result: is it natural where it should be (skin, whites, blacks), consistent between clips, and is it the look the user asked for without clipping or crushing detail? If it's good, call propose_edit_plan again with the same plan. If not, call it with an improved complete plan." }]
+      : null;
     if (review) {
       const second = await callClaude(anthropic, model, typeGuidance, [
         ...messages,
@@ -543,6 +577,45 @@ export async function planEdit(project, { request, playhead = null, selectedClip
       clipsAfter: dry.project.clips.length,
     },
   };
+}
+
+// Only the non-default parts of a grade, to keep the context small.
+function compactGrade(g) {
+  const out = {};
+  for (const [k, v] of Object.entries(g)) {
+    if (["lift", "gamma", "gain", "offset"].includes(k)) {
+      const nz = Object.fromEntries(Object.entries(v).filter(([, x]) => x));
+      if (Object.keys(nz).length) out[k] = nz;
+    } else if (k === "curves") {
+      const nz = Object.fromEntries(Object.entries(v).filter(([, x]) => x));
+      if (Object.keys(nz).length) out.curves = nz;
+    } else if (k === "lut") {
+      if (v) out.lut = v;
+    } else if (!(k === "bypass" && !v) && v !== { exposure: 0, contrast: 1, pivot: 0.435, saturation: 1, temperature: 0, tint: 0, highlights: 0, shadows: 0 }[k]) out[k] = v;
+  }
+  return out;
+}
+
+// Before/after frames for clips whose grade the plan changes.
+async function reviewGrades(before, after) {
+  const prev = new Map(before.clips.map((c) => [c.id, JSON.stringify(c.grade || null)]));
+  const changed = after.clips.filter((c) => c.grade && !isNeutral(c.grade) && prev.get(c.id) !== JSON.stringify(c.grade));
+  if (!changed.length) return null;
+  // One representative clip per source file, up to 4.
+  const seen = new Set();
+  const picks = changed.filter((c) => (seen.has(c.mediaId) ? false : seen.add(c.mediaId))).slice(0, 4);
+  const luts = {};
+  for (const c of picks) {
+    const id = c.grade.lut?.id;
+    const m = id && after.media.find((x) => x.id === id && x.isLut);
+    if (m && !luts[id]) luts[id] = await loadLut(id, m.lutSize);
+  }
+  const sheet = await gradeContactSheet(after, picks, luts);
+  if (!sheet) return null;
+  return [
+    { type: "text", text: `Your grade, before (left) and after (right), on clips ${sheet.clipIds.join(", ")}${changed.length > picks.length ? ` (${changed.length} clips graded in total)` : ""}:` },
+    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: Buffer.from(sheet.jpeg).toString("base64") } },
+  ];
 }
 
 // Builds the review message (text + contact-sheet images) for custom

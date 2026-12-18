@@ -47,6 +47,51 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .viewer { grid-area: viewer; }
 .side { grid-area: side; }
 .timeline-pane { grid-area: tl; }
+.scopes { grid-area: pool; }
+.color-pane { grid-area: tl; }
+#app.page-color .pool, #app.page-color .timeline-pane { display: none; }
+#app.page-color { grid-template-areas: "top top top" "pool viewer side" "tl tl tl"; }
+
+/* ---- page switch ---- */
+.page-switch { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+.page-btn { background: transparent; border: 0; padding: 4px 14px; border-radius: 6px; cursor: pointer; color: var(--muted); font-weight: 600; }
+.page-btn.active { background: var(--panel-3); color: var(--text); }
+.mini-select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; color: var(--text); font-size: 11px; text-transform: none; letter-spacing: 0; }
+
+/* ---- scopes ---- */
+.scope-wrap { flex: 1; min-height: 0; padding: 8px; display: flex; }
+#scopeCanvas { flex: 1; width: 100%; height: 100%; background: #08080a; border-radius: 6px; }
+
+/* ---- color page ---- */
+.color-pane { overflow: hidden; }
+.clip-strip { display: flex; gap: 6px; padding: 8px 10px; overflow-x: auto; border-bottom: 1px solid var(--line); flex: none; }
+.cs-clip { flex: none; width: 112px; border: 2px solid transparent; border-radius: 6px; cursor: pointer; background: var(--panel-2); overflow: hidden; position: relative; }
+.cs-clip.active { border-color: var(--accent); }
+.cs-clip .th { height: 54px; background: #000 center / cover no-repeat; }
+.cs-clip .lbl { font-size: 10px; padding: 2px 5px; color: var(--muted); display: flex; justify-content: space-between; }
+.cs-clip .dot { position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px rgba(0,0,0,.5); }
+.color-controls { flex: 1; min-height: 0; display: flex; gap: 14px; padding: 10px 12px; overflow: auto; align-items: flex-start; }
+.cc-group { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; flex: none; }
+.cc-group h5 { margin: 0 0 6px; font-size: 10px; letter-spacing: .5px; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.wheels { display: flex; gap: 10px; }
+.wheel { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 118px; }
+.wheel canvas { width: 108px; height: 108px; cursor: crosshair; touch-action: none; }
+.wheel .name { font-size: 11px; font-weight: 600; }
+.wheel input[type=range] { width: 104px; accent-color: #9aa0ad; }
+.wheel .vals { font: 9.5px var(--mono); color: var(--muted); }
+.prim { display: grid; grid-template-columns: 78px 120px 44px; gap: 3px 6px; align-items: center; font-size: 11px; }
+.prim label { color: var(--muted); }
+.prim input[type=range] { width: 120px; accent-color: var(--accent); }
+.prim .num { font: 10px var(--mono); text-align: right; color: #cfd0d6; }
+.curve-tabs { display: flex; gap: 2px; }
+.curve-tabs button { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 4px; font-size: 10px; padding: 1px 6px; cursor: pointer; }
+.curve-tabs button.active { color: #fff; border-color: #777; }
+#curveCanvas { width: 220px; height: 190px; display: block; cursor: crosshair; touch-action: none; }
+.cc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; width: 210px; }
+.cc-actions .btn { padding: 4px 6px; font-size: 12px; }
+.cc-actions .wide { grid-column: span 2; }
+.btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.color-empty { padding: 40px; color: var(--muted); text-align: center; }
 
 /* ---- buttons ---- */
 .btn {
@@ -111,6 +156,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .stage-layers video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
 .stage-layers video.base { background: #000; }
 .stage-layers video.fill { object-fit: cover; }
+.stage-layers canvas.grade-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .stage-text { position: absolute; inset: 0; pointer-events: none; z-index: 50; }
 .stage-text .title { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; white-space: pre-wrap; font-weight: 700; max-width: 92%; line-height: 1.2; }
 .stage-text .title.box { background: rgba(0, 0, 0, 0.55); }

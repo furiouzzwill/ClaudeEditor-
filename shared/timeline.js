@@ -19,6 +19,7 @@ export const TRACK_KINDS = ["video", "audio", "text", "fx", "graphics"];
 
 import { GRAPHICS } from "./graphics.js";
 import { normalizeSpec } from "./custom.js";
+import { normalizeGrade, isNeutral } from "./color.js";
 export { GRAPHICS };
 
 export const EFFECT_TYPES = {
@@ -360,12 +361,25 @@ export const OPERATION_TYPES = [
   "add_sound",
   "add_graphic",
   "update_graphic",
+  "set_grade",
 ];
+
+// Merge a partial grade into a clip's current grade.
+export function mergeGrade(current, patch, { replace = false } = {}) {
+  const base = replace ? normalizeGrade(null) : normalizeGrade(current);
+  const p = patch || {};
+  const out = { ...base };
+  for (const k of ["exposure", "contrast", "pivot", "saturation", "temperature", "tint", "highlights", "shadows", "bypass"]) if (p[k] !== undefined) out[k] = p[k];
+  for (const w of ["lift", "gamma", "gain", "offset"]) if (p[w]) out[w] = { ...base[w], ...p[w] };
+  if (p.curves) out.curves = { ...base.curves, ...p.curves };
+  if (p.lut !== undefined) out.lut = p.lut;
+  return normalizeGrade(out);
+}
 
 export function applyOperation(project, op) {
   const fps = project.settings.fps;
   const s = (t) => snapToFrame(Number(t), fps);
-  if ("clipId" in op && !project.clips.some((c) => c.id === op.clipId)) {
+  if ("clipId" in op && !(op.op === "set_grade" && !op.clipId) && !project.clips.some((c) => c.id === op.clipId)) {
     throw new Error(`No clip with id ${op.clipId}`);
   }
   for (const k of ["trackId"]) {
@@ -513,6 +527,22 @@ export function applyOperation(project, op) {
         target.out = target.in + spec.duration;
       } else if (op.props && GRAPHICS[target.graphic.template]) {
         target.graphic = { ...target.graphic, props: { ...(target.graphic.props || {}), ...op.props } };
+      }
+      return p;
+    }
+    case "set_grade": {
+      // clipId "" (or missing) = every video clip.
+      const p = clone(project);
+      const targets = op.clipId
+        ? p.clips.filter((c) => c.id === op.clipId)
+        : p.clips.filter((c) => c.mediaId && trackById(p, c.trackId)?.kind === "video");
+      if (op.clipId && !targets.length) throw new Error(`No clip with id ${op.clipId}`);
+      for (const c of targets) {
+        if (trackById(p, c.trackId)?.kind !== "video") throw new Error(`Clip ${c.id} isn't a video clip`);
+        const g = mergeGrade(c.grade, op.grade, { replace: !!op.replace });
+        if (g.lut && !p.media.some((m) => m.id === g.lut.id && m.isLut)) throw new Error(`No LUT with id ${g.lut.id}`);
+        if (isNeutral(g)) delete c.grade;
+        else c.grade = g;
       }
       return p;
     }

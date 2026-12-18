@@ -22,6 +22,8 @@ import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
 import { ffmpeg, FFMPEG } from "./ffmpeg.js";
 import { EXPORTS, ROOT, mediaDir } from "./store.js";
 import { drawGraphic, graphicImageIds, GRAPHICS, FONT_FILES, fontFamily } from "../shared/graphics.js";
+import { buildLut, lutToCube, isNeutral, gradeLutIds } from "../shared/color.js";
+import { loadLut } from "./media.js";
 
 // The same font files the browser preview uses, under the same names.
 for (const [w, file] of Object.entries(FONT_FILES)) {
@@ -254,6 +256,23 @@ export async function renderProject(project, { quality = "standard", fileName, o
       }
       return out.map((f) => "," + f).join("");
     };
+    // Color grades: each graded clip's grade becomes a 3D LUT (the same one the
+    // preview uses) applied with lut3d, in RGB with explicit BT.709 conversion
+    // so colors match the browser's decoding.
+    const lutCache = {};
+    const gradeFilter = async (c, name) => {
+      if (!c.grade || isNeutral(c.grade)) return "";
+      const luts = {};
+      for (const id of gradeLutIds(c.grade)) {
+        const m = mediaById(project, id);
+        if (m?.isLut) luts[id] = lutCache[id] ||= await loadLut(id, m.lutSize);
+      }
+      const file = path.join(work, `${name}.cube`);
+      await fsp.writeFile(file, lutToCube(buildLut(c.grade, luts, 33), name));
+      return `scale=in_color_matrix=bt709:in_range=tv,format=rgb48le,lut3d=file=${escFilterPath(file)}:interp=tetrahedral,`;
+    };
+    const toYuv = (graded) => (graded ? "scale=out_color_matrix=bt709:out_range=tv," : "");
+
     const atempo = (sp) => {
       const parts = [];
       while (sp > 2) (parts.push(2), (sp /= 2));
@@ -323,13 +342,15 @@ export async function renderProject(project, { quality = "standard", fileName, o
       const pad = `tpad=stop_mode=clone:stop_duration=${(durSec + 2).toFixed(2)}`;
 
       if (j.kind !== "audio") {
+        // Grade before scaling/letterboxing, so black bars stay black.
+        const grade = await gradeFilter(c, `grade_${j.kind}_${j.i}`);
         const vf =
           j.kind === "lane"
-            ? `${timing},fps=${fr.str},${fitFilter(c.fit, W, H)},setsar=1,${pad}${segmentEffects(j.seg.startFrame, frames)}${segmentTitles(j.seg.startFrame, frames)},format=yuv420p`
+            ? `${timing},fps=${fr.str},${grade}${fitFilter(c.fit, W, H)},setsar=1,${pad}${segmentEffects(j.seg.startFrame, frames)}${segmentTitles(j.seg.startFrame, frames)},${toYuv(grade)}format=yuv420p`
             : // Overlays are scaled to fit and placed centered; no black bars.
-              `${timing},fps=${fr.str},scale=${W}:${H}:force_original_aspect_ratio=${c.fit === "fill" ? "increase" : "decrease"}:flags=lanczos,` +
+              `${timing},fps=${fr.str},${grade}scale=${W}:${H}:force_original_aspect_ratio=${c.fit === "fill" ? "increase" : "decrease"}:flags=lanczos,` +
               (c.fit === "fill" ? `crop=${W}:${H},` : `scale=trunc(iw/2)*2:trunc(ih/2)*2,`) +
-              `setsar=1,${pad},format=yuv420p`;
+              `setsar=1,${pad},${toYuv(grade)}format=yuv420p`;
         let input = ["-ss", srcIn, "-i", m.path, "-map", "0:v:0"];
         if (c.hold) {
           // Freeze frame: grab exactly one frame as an image, then loop it.

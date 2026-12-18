@@ -31,7 +31,9 @@ export function render() {
     if (m.sfx) continue; // built-in sounds live in the 🔊 Sounds menu
     const ready = m.status === "ready";
     const thumbN = m.thumbCount ? String(Math.max(1, Math.ceil(m.thumbCount / 3))).padStart(4, "0") : null;
-    const sub = m.isImage
+    const sub = m.isLut
+      ? `3D LUT · ${m.lutSize}³ · use it on the Color page`
+      : m.isImage
       ? `Image · ${m.width}×${m.height} · drag in or double-click for a logo reveal`
       : m.status === "error"
         ? "Error: " + (m.error || "processing failed")
@@ -51,6 +53,7 @@ export function render() {
         },
         ondragend: () => (window.__draggingMedia = null),
         ondblclick: () => {
+          if (m.isLut) return toast("Open the ◐ Color page and pick this LUT for a clip.");
           try {
             if (m.isImage) {
               const t = snapToFrame(store.playhead, store.project.settings.fps);
@@ -73,8 +76,8 @@ export function render() {
               ? { backgroundImage: `url(/media/${m.id}/thumbs/${thumbN}.jpg)` }
               : null,
         },
-        m.hasVideo || m.isImage ? "" : "♪",
-        h("span", { class: "dur" }, m.isImage ? "LOGO" : fmtDur(m.duration))
+        m.isLut ? "◐" : m.hasVideo || m.isImage ? "" : "♪",
+        h("span", { class: "dur" }, m.isLut ? "LUT" : m.isImage ? "LOGO" : fmtDur(m.duration))
       ),
       !ready && m.status !== "error" ? h("div", { class: "progress" }, h("i", { style: { width: `${Math.round((m.progress || 0) * 100)}%` } })) : null,
       h("div", { class: "meta" },
@@ -126,7 +129,7 @@ function transcriptLine(m) {
 }
 
 export async function uploadFiles(files) {
-  const list = [...files].filter((f) => /\.(mp4|mov|m4v|mkv|webm|avi|mxf|mts|m2ts|ts|flv|wmv|mpg|mpeg|3gp|ogv|mp3|wav|aac|m4a|flac|ogg|opus|aif|aiff|wma|png|jpe?g|webp|gif|svg|bmp)$/i.test(f.name));
+  const list = [...files].filter((f) => /\.(mp4|mov|m4v|mkv|webm|avi|mxf|mts|m2ts|ts|flv|wmv|mpg|mpeg|3gp|ogv|mp3|wav|aac|m4a|flac|ogg|opus|aif|aiff|wma|png|jpe?g|webp|gif|svg|bmp|cube)$/i.test(f.name));
   if (!list.length) return toast("Those files aren't a supported video, audio or image format.", { error: true });
   await Promise.all(
     list.map(async (file) => {

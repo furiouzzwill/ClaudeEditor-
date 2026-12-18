@@ -7,6 +7,7 @@ import { togglePlay, pause, step } from "./viewer.js";
 import * as inspector from "./inspector.js";
 import "./mediapool.js";
 import "./assistant.js";
+import "./colorpage.js";
 import { openImport, openExport, openSettings, openProjectsMenu } from "./dialogs.js";
 import { APP_NAME } from "/shared/brand.js";
 

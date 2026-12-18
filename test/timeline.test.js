@@ -275,3 +275,60 @@ test("custom animations draw every layer type without errors", async () => {
   const { spec } = normalizeSpec({ duration: 3, layers });
   for (const t of [0, 0.5, 1.5, 3]) drawGraphic(ctx, { in: 0, out: 3, graphic: { template: "custom", spec } }, t, 1920, 1080, { makeCanvas: () => ({ getContext: () => ctx }) });
 });
+
+// ---- color -------------------------------------------------------------------------
+
+test("neutral grade is an identity LUT; grades change pixels sensibly", async () => {
+  const C = await import("../shared/color.js");
+  const id = C.buildLut(C.defaultGrade(), {}, 9);
+  for (let i = 0; i < id.data.length; i += 3) {
+    const n = i / 3;
+    const r = (n % 9) / 8;
+    const g = (Math.floor(n / 9) % 9) / 8;
+    const b = Math.floor(n / 81) / 8;
+    assert.ok(Math.abs(id.data[i] - r) < 1e-6 && Math.abs(id.data[i + 1] - g) < 1e-6 && Math.abs(id.data[i + 2] - b) < 1e-6);
+  }
+  const f = (g) => C.gradeFunction(g);
+  const grey = [0.5, 0.5, 0.5];
+  assert.ok(f({ exposure: 1 })(...grey)[0] > 0.6, "exposure +1 brightens");
+  const warm = f({ temperature: 0.6 })(...grey);
+  assert.ok(warm[0] > warm[2], "warm = more red than blue");
+  const bw = f({ saturation: 0 })(0.8, 0.2, 0.2);
+  assert.ok(Math.abs(bw[0] - bw[1]) < 1e-6 && Math.abs(bw[1] - bw[2]) < 1e-6, "saturation 0 = grey");
+  const lifted = f({ lift: { r: 0, g: 0, b: 0, y: 0.4 } })(0, 0, 0);
+  assert.ok(lifted[0] > 0.05, "lift raises blacks");
+  const curved = f({ curves: { y: [[0, 0], [0.5, 0.7], [1, 1]] } })(...grey);
+  assert.ok(Math.abs(curved[0] - 0.7) < 0.01, "curve point is hit");
+  assert.ok(C.isNeutral(C.defaultGrade()) && C.isNeutral({ exposure: 2, bypass: true }) && !C.isNeutral({ saturation: 1.2 }));
+});
+
+test("wheel mapping round-trips and is a pure color shift", async () => {
+  const C = await import("../shared/color.js");
+  for (const [x, y] of [[0.3, 0.1], [-0.5, 0.4], [0, -0.7]]) {
+    const rgb = C.wheelToRgb(x, y);
+    assert.ok(Math.abs(rgb.r + rgb.g + rgb.b) < 1e-9);
+    const back = C.rgbToWheel(rgb);
+    assert.ok(Math.abs(back.x - x) < 1e-9 && Math.abs(back.y - y) < 1e-9, `${x},${y} -> ${back.x},${back.y}`);
+  }
+});
+
+test(".cube parsing and set_grade", async () => {
+  const C = await import("../shared/color.js");
+  const cube = ["TITLE \"t\"", "LUT_3D_SIZE 2", ...[0, 1].flatMap((b) => [0, 1].flatMap((g) => [0, 1].map((r) => `${1 - r} ${1 - g} ${1 - b}`)))].join("\n");
+  const lut = C.parseCube(cube);
+  assert.equal(lut.size, 2);
+  const inv = C.gradeFunction({ lut: { id: "L", strength: 1 } }, { L: lut })(0.2, 0.5, 0.9);
+  assert.ok(Math.abs(inv[0] - 0.8) < 1e-6 && Math.abs(inv[2] - 0.1) < 1e-6, "inverting LUT applied");
+  assert.throws(() => C.parseCube("LUT_3D_SIZE 2\n0 0 0"), /entries/);
+
+  let p = project();
+  p = T.splitAt(p, 10);
+  p = T.applyOperation(p, { op: "set_grade", clipId: "", grade: { saturation: 1.3, lift: { b: 0.1 } } });
+  assert.ok(p.clips.every((c) => c.grade?.saturation === 1.3 && c.grade.lift.b === 0.1));
+  const first = T.clipsOnTrack(p, "V1")[0];
+  p = T.applyOperation(p, { op: "set_grade", clipId: first.id, grade: { exposure: 0.5 } });
+  assert.equal(T.clipsOnTrack(p, "V1")[0].grade.saturation, 1.3, "merge keeps other values");
+  p = T.applyOperation(p, { op: "set_grade", clipId: first.id, grade: {}, replace: true });
+  assert.equal(T.clipsOnTrack(p, "V1")[0].grade, undefined, "reset removes the grade");
+  assert.throws(() => T.applyOperation(p, { op: "set_grade", clipId: first.id, grade: { lut: { id: "nope", strength: 1 } } }), /No LUT/);
+});

@@ -22,6 +22,41 @@ import { uid } from "../shared/timeline.js";
 export const VIDEO_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mxf|mts|m2ts|ts|flv|wmv|mpg|mpeg|3gp|ogv)$/i;
 export const AUDIO_EXT = /\.(mp3|wav|aac|m4a|flac|ogg|opus|aif|aiff|wma)$/i;
 export const IMAGE_EXT = /\.(png|jpe?g|webp|gif|svg|bmp)$/i;
+export const LUT_EXT = /\.cube$/i;
+
+// .cube LUTs are parsed once and stored as raw float32 (lut.bin).
+async function registerLut(projectId, { filePath, name, mediaId }) {
+  const { parseCube } = await import("../shared/color.js");
+  const lut = parseCube(await fsp.readFile(filePath, "utf8"));
+  const dir = mediaDir(mediaId);
+  await fsp.mkdir(dir, { recursive: true });
+  await fsp.writeFile(path.join(dir, "lut.bin"), Buffer.from(lut.data.buffer));
+  const media = {
+    id: mediaId,
+    name: name || path.basename(filePath),
+    path: path.resolve(filePath),
+    isLut: true,
+    lutSize: lut.size,
+    hasVideo: false,
+    hasAudio: false,
+    duration: 0,
+    status: "ready",
+    progress: 1,
+    proxy: null,
+    thumbCount: 0,
+    analysis: null,
+    addedAt: Date.now(),
+  };
+  await updateProject(projectId, (p) => {
+    p.media.push(media);
+  });
+  return media;
+}
+
+export async function loadLut(mediaId, size) {
+  const buf = await fsp.readFile(path.join(mediaDir(mediaId), "lut.bin"));
+  return { size, data: new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4) };
+}
 
 const PROXY_HEIGHT = Number(process.env.PROXY_HEIGHT || 540);
 const WAVE_RATE = 20; // peaks per second
@@ -88,6 +123,7 @@ async function registerImage(projectId, { filePath, name, mediaId }) {
 
 export async function registerMedia(projectId, { filePath, name, mediaId = uid("m"), extra = {} }) {
   if (IMAGE_EXT.test(filePath) || IMAGE_EXT.test(name || "")) return registerImage(projectId, { filePath, name, mediaId });
+  if (LUT_EXT.test(filePath) || LUT_EXT.test(name || "")) return registerLut(projectId, { filePath, name, mediaId });
   const info = await probe(filePath);
   if (!info.hasVideo && !info.hasAudio) throw new Error("No audio or video streams found in this file");
   if (info.isImage) throw new Error("Still images aren't supported yet. Import video or audio files.");

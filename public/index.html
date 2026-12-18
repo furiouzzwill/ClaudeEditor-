@@ -16,6 +16,11 @@
         <button id="btnProjects" class="btn ghost" title="Open or create a project">Projects ▾</button>
       </div>
       <div class="spacer"></div>
+      <div class="page-switch" role="tablist" title="Pages (Shift+4 Edit, Shift+5 Color)">
+        <button class="page-btn active" data-page="edit">✂ Edit</button>
+        <button class="page-btn" data-page="color">◐ Color</button>
+      </div>
+      <div class="spacer"></div>
       <div id="jobsIndicator" class="jobs-indicator" hidden></div>
       <button id="btnUndo" class="btn ghost icon" title="Undo (Ctrl/Cmd+Z)">↶</button>
       <button id="btnRedo" class="btn ghost icon" title="Redo (Ctrl/Cmd+Shift+Z)">↷</button>
@@ -77,6 +82,21 @@
       </div>
       <div class="tab-body" id="tab-inspector" hidden></div>
     </section>
+
+    <section class="pane scopes" id="scopesPane" hidden>
+      <div class="pane-head">
+        <span>Scopes</span>
+        <select id="scopeMode" class="mini-select">
+          <option value="parade">RGB Parade</option>
+          <option value="waveform">Waveform</option>
+          <option value="vector">Vectorscope</option>
+          <option value="histogram">Histogram</option>
+        </select>
+      </div>
+      <div class="scope-wrap"><canvas id="scopeCanvas"></canvas></div>
+    </section>
+
+    <section class="pane color-pane" id="colorPane" hidden></section>
 
     <section class="pane timeline-pane">
       <div class="timeline-toolbar">

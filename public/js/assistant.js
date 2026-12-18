@@ -60,6 +60,15 @@ function describeOp(o) {
     case "slow_motion": return `🐢 Slow motion ${o.speed}× ${t(o.start)}–${t(o.end)}`;
     case "freeze_frame": return `❄ Freeze frame at ${t(o.time)} for ${t(o.duration)}`;
     case "set_clip_speed": return `Set ${o.clipId} speed to ${o.speed}×`;
+    case "set_grade": {
+      const g = o.grade || {};
+      const bits = [];
+      for (const [k, label] of [["exposure", "exposure"], ["contrast", "contrast"], ["saturation", "saturation"], ["temperature", "temperature"], ["tint", "tint"]]) if (g[k] != null) bits.push(`${label} ${g[k]}`);
+      for (const w of ["lift", "gamma", "gain", "offset"]) if (g[w]) bits.push(w);
+      if (g.curves) bits.push("curves");
+      if (g.lut) bits.push(`LUT ${Math.round((g.lut.strength ?? 1) * 100)}%`);
+      return `◐ ${o.replace ? "Set" : "Adjust"} grade on ${o.clipId ? o.clipId : "all video clips"}${bits.length ? `: ${bits.join(", ")}` : o.replace ? " (reset)" : ""}`;
+    }
     case "update_graphic": return `🎬 Update animation ${o.spec?.name ? `“${o.spec.name}”` : o.clipId}`;
     case "add_graphic": {
       if (o.template === "custom") return `✨ New animation “${o.spec?.name || "Custom"}” ${o.start == null || o.start < 0 ? "at the end" : `at ${t(o.start)}`} (${o.spec?.layers?.length || 0} layers)`;

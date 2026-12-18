@@ -5,6 +5,8 @@
 import { store } from "./state.js";
 import { clipEnd, mediaById, formatTimecode, videoTracksBottomUp, srcAt, speedOf } from "/shared/timeline.js";
 import { drawGraphic, graphicImageIds, FONT_FILES, fontFamily } from "/shared/graphics.js";
+import { buildLut, isNeutral, normalizeGrade, gradeLutIds } from "/shared/color.js";
+import { GradeRenderer } from "./colorgl.js";
 
 const stageWrap = document.getElementById("stageWrap");
 const stage = document.getElementById("stage");
@@ -158,7 +160,18 @@ function ensurePlayers() {
       el.preload = "auto";
       el.dataset.track = t.id;
       pl = { el, clipId: null, mediaId: null, kind: t.kind };
+      if (t.kind === "video") {
+        // Graded clips are drawn through their LUT on this canvas instead.
+        pl.canvas = document.createElement("canvas");
+        pl.canvas.className = "grade-canvas";
+        pl.canvas.style.display = "none";
+        pl.gl = new GradeRenderer(pl.canvas);
+      }
       players.set(t.id, pl);
+    }
+    if (pl.canvas) {
+      pl.canvas.style.zIndex = String(i);
+      if (pl.canvas.parentNode !== layers) layers.appendChild(pl.canvas);
     }
     pl.el.className = t.kind === "video" && i === 0 ? "base" : "";
     pl.el.style.zIndex = String(i);
@@ -169,6 +182,89 @@ function ensurePlayers() {
       layers.appendChild(pl.el);
     }
   });
+}
+
+// ---- color grading preview --------------------------------------------------
+
+const lutCache = new Map(); // grade key -> { size, data }
+const userLuts = {}; // LUT media id -> parsed LUT, once loaded
+const lutLoading = new Set();
+
+function loadUserLut(id) {
+  if (userLuts[id] || lutLoading.has(id)) return;
+  const m = store.project.media.find((x) => x.id === id && x.isLut);
+  if (!m) return;
+  lutLoading.add(id);
+  fetch(`/media/${id}/lut`)
+    .then((r) => r.arrayBuffer())
+    .then((buf) => {
+      userLuts[id] = { size: m.lutSize, data: new Float32Array(buf) };
+      lutCache.clear();
+      for (const pl of players.values()) pl.drawnKey = null;
+    })
+    .finally(() => lutLoading.delete(id));
+}
+
+function lutFor(grade) {
+  const ids = gradeLutIds(grade);
+  ids.forEach(loadUserLut);
+  const key = JSON.stringify(normalizeGrade(grade)) + ids.filter((id) => userLuts[id]).join();
+  let lut = lutCache.get(key);
+  if (!lut) {
+    lut = buildLut(grade, userLuts, 33);
+    if (lutCache.size > 40) lutCache.clear();
+    lutCache.set(key, lut);
+  }
+  return { key, lut };
+}
+
+// Runs every animation frame: draws graded clips through their LUT.
+function gradeLoop() {
+  requestAnimationFrame(gradeLoop);
+  const p = store.project;
+  if (!p) return;
+  const dpr = window.devicePixelRatio || 1;
+  const cw = Math.round(stage.clientWidth * dpr);
+  const ch = Math.round(stage.clientHeight * dpr);
+  for (const pl of players.values()) {
+    if (!pl.canvas) continue;
+    const clip = pl.clipId ? p.clips.find((c) => c.id === pl.clipId) : null;
+    const graded = clip && pl.el.style.display !== "none" && clip.grade && !isNeutral(clip.grade) && !store.colorBypass && pl.gl.ok;
+    if (!graded) {
+      if (pl.canvas.style.display !== "none") {
+        pl.canvas.style.display = "none";
+        pl.el.style.opacity = "";
+      }
+      continue;
+    }
+    if (pl.canvas.width !== cw || pl.canvas.height !== ch) {
+      pl.canvas.width = cw;
+      pl.canvas.height = ch;
+      pl.drawnKey = null;
+    }
+    const { key, lut } = lutFor(clip.grade);
+    if (pl.lutKey !== key) {
+      pl.gl.setLut(lut);
+      pl.lutKey = key;
+    }
+    const drawKey = `${key}|${pl.el.currentTime}|${clip.fit}|${cw}x${ch}`;
+    if (drawKey !== pl.drawnKey || !pl.el.paused) {
+      if (pl.gl.draw(pl.el, clip.fit, pl.el.classList.contains("base"))) pl.drawnKey = drawKey;
+    }
+    pl.canvas.style.display = "block";
+    pl.el.style.opacity = "0";
+  }
+}
+requestAnimationFrame(gradeLoop);
+
+// What the viewer is showing on the top-most visible video layer, for scopes.
+export function viewerFrameSource() {
+  let best = null;
+  for (const pl of players.values()) {
+    if (pl.kind !== "video" || !pl.clipId || pl.el.style.display === "none") continue;
+    best = pl.canvas && pl.canvas.style.display === "block" ? { source: pl.canvas, graded: true } : { source: pl.el, graded: false, video: true };
+  }
+  return best;
 }
 
 function clipAtTime(trackId, t) {

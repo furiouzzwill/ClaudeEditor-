@@ -64,3 +64,53 @@ export async function graphicContactSheet(project, clip, fractions = [0.12, 0.35
   }
   return { jpeg: await sheet.encode("jpeg", 85), times };
 }
+
+// Before/after frames for graded clips, so the assistant can judge a grade.
+// One row per clip: the ungraded keyframe on the left, graded on the right.
+export async function gradeContactSheet(project, clips, luts = {}) {
+  const { gradeFunction } = await import("../shared/color.js");
+  const tileW = 480;
+  const tileH = Math.round((tileW * project.settings.height) / project.settings.width);
+  const rows = [];
+  for (const c of clips.slice(0, 4)) {
+    const kfs = (await getAnalysis(c.mediaId)).keyframes || [];
+    if (!kfs.length) continue;
+    const mid = c.hold ? c.holdAt : (c.in + c.out) / 2;
+    const k = kfs.reduce((best, x) => (Math.abs(x.time - mid) < Math.abs(best.time - mid) ? x : best));
+    const img = await loadImage(await fsp.readFile(path.join(mediaDir(c.mediaId), "keyframes", k.file)));
+    rows.push({ c, img });
+  }
+  if (!rows.length) return null;
+  const sheet = createCanvas(tileW * 2, tileH * rows.length);
+  const sx = sheet.getContext("2d");
+  for (const [r, { c, img }] of rows.entries()) {
+    const s = Math.min(tileW / img.width, tileH / img.height);
+    const w = Math.round(img.width * s);
+    const hh = Math.round(img.height * s);
+    const tile = createCanvas(w, hh);
+    const t = tile.getContext("2d");
+    t.drawImage(img, 0, 0, w, hh);
+    sx.fillStyle = "#000";
+    sx.fillRect(0, r * tileH, tileW * 2, tileH);
+    sx.drawImage(tile, (tileW - w) / 2, r * tileH + (tileH - hh) / 2);
+    const data = t.getImageData(0, 0, w, hh);
+    const fn = gradeFunction(c.grade, luts);
+    const px = data.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const o = fn(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255);
+      px[i] = o[0] * 255;
+      px[i + 1] = o[1] * 255;
+      px[i + 2] = o[2] * 255;
+    }
+    t.putImageData(data, 0, 0);
+    sx.drawImage(tile, tileW + (tileW - w) / 2, r * tileH + (tileH - hh) / 2);
+    sx.fillStyle = "rgba(0,0,0,0.6)";
+    sx.fillRect(0, r * tileH, 200, 24);
+    sx.fillRect(tileW, r * tileH, 200, 24);
+    sx.fillStyle = "#fff";
+    sx.font = "15px sans-serif";
+    sx.fillText(`${c.id} before`, 8, r * tileH + 17);
+    sx.fillText(`${c.id} after`, tileW + 8, r * tileH + 17);
+  }
+  return { jpeg: await sheet.encode("jpeg", 88), clipIds: rows.map((x) => x.c.id) };
+}
