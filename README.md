@@ -8,7 +8,8 @@
 - **Fun effects built in.** Zooms, shakes, flashes, holo shimmer, slow motion, freeze frames, bold titles and 8 sound effects.
 - **Premiere-style cutting.** Source monitor with In/Out, Insert/Overwrite, Lift/Extract, ripple and rolling edits, Q/W, J/K/L, with Premiere Pro keyboard shortcuts by default (or DaVinci Resolve's).
 - **DaVinci-style color.** A Color page with Lift/Gamma/Gain/Offset wheels, primaries, curves, .cube LUTs and live scopes. What you grade is exactly what you export.
-- **Runs locally** in your browser on Mac, Windows or Linux. You bring your own Anthropic API key.
+- **AI-native, over MCP.** Any MCP-capable AI can drive the editor: Claude Code, Claude Desktop, Cursor or your own agents. It can open projects, read the footage analysis, see rendered frames, edit, grade, add graphics and export, and its edits appear live in the editor and are undoable.
+- **Runs locally** in your browser on Mac, Windows or Linux. You bring your own Anthropic API key for the built-in assistant.
 
 ![The editor: media pool, viewer, assistant panel and multi-track timeline](docs/screenshot.png)
 
@@ -33,6 +34,39 @@
 - Elsewhere: `pip install -U openai-whisper`
 
 Then click **📝 Transcribe** on a video in the media pool. With a transcript the assistant can edit by what's said ("cut the part where I talk about pricing"), add captions, and title your key points. The first run downloads a speech model (about 140 MB).
+
+## Use it from any AI (MCP)
+
+While the editor is running, it serves an [MCP](https://modelcontextprotocol.io) server at `http://localhost:5317/mcp`. ⚙ Settings → *Connect an AI* shows these snippets with your paths filled in.
+
+**Claude Code**
+```bash
+claude mcp add --transport http claude-editor http://localhost:5317/mcp
+```
+
+**Claude Desktop**: add to `claude_desktop_config.json` (stdio bridge):
+```json
+{ "mcpServers": { "claude-editor": { "command": "node", "args": ["/path/to/ClaudeEditor/bin/mcp-stdio.js"] } } }
+```
+
+**Cursor and other clients:** use the URL `http://localhost:5317/mcp` (Streamable HTTP).
+
+Then just ask, e.g. *"Open my latest project in Claude Editor, cut the dead air, add an outro with my logo and give it a warm cinematic grade."*
+
+| Tool | What it does |
+|---|---|
+| `list_projects`, `create_project`, `get_project` | Projects and the full timeline (every clip's id, timing, effects, graphics, grade) |
+| `get_editing_guide` | The operation catalog plus the editing, design and color-grading guidance the built-in assistant uses |
+| `import_media` | Import video, audio, logos or LUTs by path. Waits for analysis. |
+| `get_media_analysis` | Silences, loud moments, scene cuts, transcript, keyframe times |
+| `view_frames`, `view_media_frames`, `preview_graphic` | Rendered images of the edit (grade, titles, graphics) or of the source footage, so the AI can see what it's doing |
+| `edit_timeline` | Every edit: cuts, inserts, trims, speed, freeze frames, effects, sounds, titles, graphics (templates or custom animations), color grades, markers, format |
+| `undo_last_edit` | Undo the AI's last change |
+| `set_video_type`, `transcribe_media`, `export_video`, `get_job` | Project style, Whisper transcripts, final render |
+
+There is also a prompt, `edit_video`, that walks an AI through a professional editing workflow.
+
+Edits made over MCP appear instantly in open editor windows, each as one undo step (Ctrl/Cmd+Z). If you and an AI edit at the same moment, the editor takes the AI's version and tells you. The server only listens on localhost.
 
 ## Using the assistant
 

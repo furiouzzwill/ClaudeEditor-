@@ -6,6 +6,8 @@ import { api } from "./api.js";
 import { timelineDuration, applyOperations } from "/shared/timeline.js";
 
 const EDIT_KEYS = ["name", "settings", "tracks", "clips", "markers"];
+// Identifies this window, so it can ignore change events for its own saves.
+export const CLIENT_ID = Math.random().toString(36).slice(2);
 const snapshot = (p) => JSON.stringify(Object.fromEntries(EDIT_KEYS.map((k) => [k, p[k]])));
 
 class Store extends EventTarget {
@@ -121,8 +123,24 @@ class Store extends EventTarget {
     const id = this.project.id;
     try {
       const body = Object.fromEntries([...EDIT_KEYS, "chat"].map((k) => [k, this.project[k]]));
-      const res = await api.put(`/api/projects/${id}`, body);
-      if (this.project?.id === id) this.mergeMedia(res.media);
+      body.baseVersion = this.project.version || 0;
+      const r = await fetch(`/api/projects/${id}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-client-id": CLIENT_ID },
+        body: JSON.stringify(body),
+      });
+      if (r.status === 409) {
+        // Someone else (e.g. an AI agent over MCP) changed it: take theirs.
+        this.dirty = false;
+        await this.reloadExternal({ label: "the project was changed elsewhere; your last unsaved change was replaced" });
+        return;
+      }
+      const res = await r.json();
+      if (!r.ok) throw new Error(res?.error || r.statusText);
+      if (this.project?.id === id) {
+        this.project.version = res.version;
+        this.mergeMedia(res.media);
+      }
     } catch (e) {
       this.dirty = true;
       this.emit("toast", { text: "Couldn't save: " + e.message, error: true });
@@ -130,6 +148,23 @@ class Store extends EventTarget {
       this.saving = false;
       if (this.dirty) this.scheduleSave(1500);
     }
+  }
+
+  // Load a change made outside this window (AI agent, other window). It
+  // becomes one undo step, so the person can undo what the agent did.
+  async reloadExternal({ label = "", version } = {}) {
+    if (!this.project) return;
+    if (version != null && version <= (this.project.version || 0)) return;
+    clearTimeout(this.saveTimer);
+    const p = await api.get(`/api/projects/${this.project.id}`);
+    if (p.id !== this.project.id) return;
+    this.undoStack.push(snapshot(this.project));
+    this.redoStack = [];
+    this.project = { ...p, chat: p.chat || [] };
+    for (const id of [...this.selection]) if (!this.project.clips.some((c) => c.id === id)) this.selection.delete(id);
+    this.emit("change", { reason: "external" });
+    this.emit("media");
+    if (label) this.emit("toast", { text: `✨ ${label}`, external: true });
   }
 
   // The server owns media status (background jobs update it).

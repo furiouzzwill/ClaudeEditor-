@@ -1,4 +1,4 @@
-import { store } from "./state.js";
+import { store, CLIENT_ID } from "./state.js";
 import { api } from "./api.js";
 import { toast, menu, h, modal } from "./ui.js";
 import { actionFor, currentLayout, setLayout, LAYOUTS, ACTION_LABELS, prettyKey } from "./keymap.js";
@@ -405,6 +405,30 @@ async function pollJobs() {
 const seenDone = new Set();
 let seenInit = false;
 
+// ---- live updates (AI agents over MCP, other windows) ----------------------------------------
+
+function connectEvents() {
+  const es = new EventSource("/api/events");
+  es.onmessage = (m) => {
+    let e;
+    try {
+      e = JSON.parse(m.data);
+    } catch {
+      return;
+    }
+    if (e.type === "project" && e.id === store.project?.id && e.clientId !== CLIENT_ID) {
+      const who = e.source === "mcp" ? "AI agent" : "Another window";
+      store.reloadExternal({ version: e.version, label: e.label ? `${who}: ${e.label}` : `${who} changed the project` });
+    } else if (e.type === "media" && e.id === store.project?.id) {
+      store.refreshMedia();
+    }
+  };
+  es.onerror = () => {
+    es.close();
+    setTimeout(connectEvents, 3000);
+  };
+}
+
 window.addEventListener("beforeunload", (e) => {
   if (store.dirty) {
     store.save();
@@ -413,7 +437,7 @@ window.addEventListener("beforeunload", (e) => {
 });
 
 boot()
-  .then(pollJobs)
+  .then(() => (pollJobs(), connectEvents()))
   .catch((e) => toast("Failed to start: " + e.message, { error: true, ms: 10000 }));
 
 // Handy for debugging from the browser console.

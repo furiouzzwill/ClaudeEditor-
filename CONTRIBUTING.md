@@ -37,6 +37,10 @@ server/render.js     Export engine (segments → lossless join → optional comp
 server/ai.js         Assistant: context building, prompt, output schema, dry runs
 server/sfx.js        Built-in sound effects (synthesized with FFmpeg)
 server/jobs.js       Background job queue
+server/mcp.js        MCP server (tools + prompt) at /mcp; bin/mcp-stdio.js bridges stdio clients
+server/editing.js    Applies operations to saved projects (MCP), with undo history and live events
+server/events.js     Server-sent events so open editor windows update live
+server/frames.js     Renders still frames of the program or source footage for AI clients
 public/js/           The editor UI: timeline (canvas), viewer, inspector,
                      media pool, assistant panel, dialogs, colorpage (Color page
                      and scopes), colorgl (WebGL LUT preview), sourcemonitor,
@@ -76,6 +80,8 @@ The assistant's schema picks up new effect types automatically.
 Please keep sounds synthesized (or CC0 with attribution) so there's nothing to license.
 
 **A new assistant operation:** implement it in `applyOperation` in `shared/timeline.js` and add a test. Then add its schema in `OPERATIONS_SCHEMA` and its required fields in `PlanZ` (both in `server/ai.js`), and a description in `describeOp` in `public/js/assistant.js`. The plan schema is sent as a regular (non-strict) tool, `propose_edit_plan`, not as `output_config.format` or a strict tool. Those modes compile the schema into a grammar, and a schema this size goes over the API's grammar limit ("The compiled grammar is too large"). The editor validates every plan with zod and dry-runs it instead, so keep the `PlanZ` checks in step with the schema.
+
+**A new MCP tool:** register it in `createMcpServer` in `server/mcp.js` with a clear description and zod input schema. Make changes through `server/editing.js` (`applyOps`) so they're undoable and show up live in the editor. Add a case to `test/mcp.test.js`.
 
 ## Pull requests
 

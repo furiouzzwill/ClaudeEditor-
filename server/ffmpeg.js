@@ -4,13 +4,15 @@ export const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 export const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 
 // Run a command, collecting stdout/stderr. Rejects on non-zero exit.
-export function run(cmd, args, { onStdout, onStderr, signal } = {}) {
+export function run(cmd, args, { onStdout, onStderr, signal, binary = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
+    const chunks = [];
     let stderr = "";
     child.stdout.on("data", (d) => {
       if (onStdout) onStdout(d);
+      else if (binary) chunks.push(d);
       else stdout += d;
     });
     child.stderr.on("data", (d) => {
@@ -25,7 +27,7 @@ export function run(cmd, args, { onStdout, onStderr, signal } = {}) {
     child.on("close", (code) => {
       signal?.removeEventListener("abort", abort);
       if (signal?.aborted) return reject(new Error("Cancelled"));
-      if (code === 0) resolve({ stdout, stderr });
+      if (code === 0) resolve({ stdout: binary ? Buffer.concat(chunks) : stdout, stderr });
       else reject(new Error(`${cmd} exited with code ${code}: ${stderr.split("\n").slice(-8).join("\n")}`));
     });
   });

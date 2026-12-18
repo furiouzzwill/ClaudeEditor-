@@ -237,6 +237,10 @@ export async function openSettings() {
           h("button", { class: "btn", onclick: () => (m.close(), import("./main.js").then((mod) => mod.openShortcuts())) }, "Keyboard shortcuts…")
         ))
       ),
+      h("div", { class: "section" }, h("h4", {}, "Connect an AI (MCP)"),
+        h("div", { class: "note" }, "Any MCP-capable AI app can drive this editor while it's running: open projects, import media, see frames, make edits, grade, add graphics and export. Its edits show up here live, and you can undo them."),
+        ...mcpSnippets(sys.mcp)
+      ),
       h("div", { class: "section" }, h("h4", {}, "System"),
         h("div", { class: "field" }, h("label", {}, "FFmpeg"), h("span", { class: sys.ffmpeg ? "" : "muted" }, sys.ffmpeg ? sys.ffmpeg.replace(/Copyright.*/, "") : "Not found. Install FFmpeg and restart.")),
         h("div", { class: "field" }, h("label", {}, "Transcripts"), h("span", { class: "muted" }, sys.whisper ? "Whisper found. New media is transcribed automatically." : "Optional: install Whisper (pip install -U openai-whisper) so Claude can edit by what's said.")),
@@ -244,6 +248,24 @@ export async function openSettings() {
       ),
     ],
     { footer: [clearKey, save].filter(Boolean) }
+  );
+}
+
+function mcpSnippets(mcp) {
+  if (!mcp) return [];
+  const snippets = [
+    ["Claude Code", `claude mcp add --transport http claude-editor ${mcp.url}`],
+    ["Claude Desktop (claude_desktop_config.json)", JSON.stringify({ mcpServers: { "claude-editor": { command: "node", args: [mcp.stdio] } } }, null, 2)],
+    ["Cursor / other apps (MCP URL)", mcp.url],
+  ];
+  return snippets.map(([label, code]) =>
+    h("div", { style: { marginTop: "8px" } },
+      h("div", { class: "small muted", style: { marginBottom: "4px", display: "flex", justifyContent: "space-between" } },
+        label,
+        h("button", { class: "btn ghost", style: { padding: "0 6px", fontSize: "11px" }, onclick: () => navigator.clipboard?.writeText(code).then(() => toast("Copied")) }, "Copy")
+      ),
+      h("pre", { class: "code" }, code)
+    )
   );
 }
 

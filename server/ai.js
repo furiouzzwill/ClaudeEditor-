@@ -655,4 +655,4 @@ async function reviewCustomGraphics(before, after, ops) {
   return content;
 }
 
-export { buildContext, PLAN_SCHEMA, normalizeOp };
+export { buildContext, PLAN_SCHEMA, normalizeOp, SYSTEM, compactGrade };

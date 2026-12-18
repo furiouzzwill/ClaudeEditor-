@@ -14,6 +14,9 @@ import { run, FFMPEG } from "./ffmpeg.js";
 import { uid, SOUND_EFFECTS } from "../shared/timeline.js";
 import { sfxFile } from "./sfx.js";
 import { APP_NAME } from "../shared/brand.js";
+import { handleMcpRequest } from "./mcp.js";
+import { sseHandler } from "./events.js";
+import { notifySaved } from "./editing.js";
 
 const PORT = Number(process.env.PORT || 5317);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -46,14 +49,31 @@ app.get("/api/projects/:id", wrap(async (req, res) => res.json(await store.getPr
 
 // The client owns the edit (clips, tracks, markers, settings, chat). The media
 // list is owned by the server, because background jobs keep updating it.
+// If the project changed since this window last loaded it (e.g. an AI agent
+// edited it over MCP), the save is refused with 409 and the window reloads.
 app.put("/api/projects/:id", express.json({ limit: "50mb" }), wrap(async (req, res) => {
   const body = req.body;
+  let conflict = null;
   const saved = await store.updateProject(req.params.id, (p) => {
+    if (body.baseVersion != null && (p.version || 0) > body.baseVersion) {
+      conflict = p;
+      return p;
+    }
     for (const k of ["name", "settings", "tracks", "clips", "markers", "chat"]) if (body[k] !== undefined) p[k] = body[k];
     p.version = (p.version || 0) + 1;
   });
+  if (conflict) return res.status(409).json({ error: "The project was changed elsewhere", version: conflict.version });
+  notifySaved(saved.id, saved.version, req.get("x-client-id"));
   res.json({ ok: true, version: saved.version, media: saved.media });
 }));
+
+// Live updates for open editor windows.
+app.get("/api/events", sseHandler);
+
+// MCP (Streamable HTTP): lets AI clients drive the editor. See README → MCP.
+app.post("/mcp", express.json({ limit: "20mb" }), wrap(handleMcpRequest));
+app.get("/mcp", (req, res) => res.status(405).json({ error: "Use POST (Streamable HTTP, stateless)" }));
+app.delete("/mcp", (req, res) => res.status(405).end());
 
 app.delete("/api/projects/:id", wrap(async (req, res) => {
   const p = await store.getProject(req.params.id);
@@ -259,7 +279,13 @@ app.get("/api/system", wrap(async (req, res) => {
   if (ffmpegVersion === null) {
     ffmpegVersion = await run(FFMPEG, ["-version"]).then((r) => r.stdout.split("\n")[0]).catch(() => "");
   }
-  res.json({ ffmpeg: ffmpegVersion || null, whisper: whisperAvailable(), ai: await aiStatus(), dataDir: store.DATA });
+  res.json({
+    ffmpeg: ffmpegVersion || null,
+    whisper: whisperAvailable(),
+    ai: await aiStatus(),
+    dataDir: store.DATA,
+    mcp: { url: `http://localhost:${PORT}/mcp`, stdio: path.join(store.ROOT, "bin", "mcp-stdio.js") },
+  });
 }));
 
 // ---- errors ------------------------------------------------------------------------------
