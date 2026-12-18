@@ -663,11 +663,5 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
     toggleBypass();
-  } else if (e.shiftKey && e.code === "Digit4") {
-    e.preventDefault();
-    setPage("edit");
-  } else if (e.shiftKey && e.code === "Digit5") {
-    e.preventDefault();
-    setPage("color");
   }
 }, true);

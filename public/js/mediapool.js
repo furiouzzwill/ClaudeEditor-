@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { h, toast, fmtDur, fmtBytes } from "./ui.js";
 import { appendMedia, applyOperation, snapToFrame } from "/shared/timeline.js";
 import { forgetMedia } from "./timeline.js";
+import { openSource } from "./sourcemonitor.js";
 
 const pool = document.getElementById("mediaPool");
 const grid = document.getElementById("poolGrid");
@@ -45,14 +46,14 @@ export function render() {
       {
         class: "media-card" + (m.status === "error" ? " error" : ""),
         draggable: "true",
-        title: `${m.name}\n${m.path}\nDouble-click to append to the timeline. Drag onto a track to place it.`,
+        title: `${m.name}\n${m.path}\nDouble-click to open in the Source monitor (Shift+double-click appends to the timeline). Drag onto a track to place it.`,
         ondragstart: (e) => {
           window.__draggingMedia = m.id;
           e.dataTransfer.setData("text/plain", m.name);
           e.dataTransfer.effectAllowed = "copy";
         },
         ondragend: () => (window.__draggingMedia = null),
-        ondblclick: () => {
+        ondblclick: (e) => {
           if (m.isLut) return toast("Open the ◐ Color page and pick this LUT for a clip.");
           try {
             if (m.isImage) {
@@ -60,7 +61,8 @@ export function render() {
               store.commit(applyOperation(store.project, { op: "add_graphic", template: "logo_reveal", start: t, props: { logo: m.id } }));
               return;
             }
-            store.commit(appendMedia(store.project, m.id));
+            if (e.shiftKey) store.commit(appendMedia(store.project, m.id));
+            else openSource(m.id);
           } catch (e) {
             toast(e.message, { error: true });
           }

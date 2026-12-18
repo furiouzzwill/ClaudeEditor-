@@ -231,6 +231,12 @@ export async function openSettings() {
         h("div", { class: "field" }, h("label", {}, "Model"), model),
         h("div", { class: "note" }, "Get an API key at console.anthropic.com. It's stored only in this computer's data folder. Video files are never sent to Claude, only the timeline, analysis data and small keyframe images.")
       ),
+      h("div", { class: "section" }, h("h4", {}, "Editing"),
+        h("div", { class: "field" }, h("label", {}, "Keyboard"), h("div", { class: "row", style: { display: "flex", gap: "8px", alignItems: "center" } },
+          h("span", {}, "Premiere Pro or DaVinci Resolve layout"),
+          h("button", { class: "btn", onclick: () => (m.close(), import("./main.js").then((mod) => mod.openShortcuts())) }, "Keyboard shortcuts…")
+        ))
+      ),
       h("div", { class: "section" }, h("h4", {}, "System"),
         h("div", { class: "field" }, h("label", {}, "FFmpeg"), h("span", { class: sys.ffmpeg ? "" : "muted" }, sys.ffmpeg ? sys.ffmpeg.replace(/Copyright.*/, "") : "Not found. Install FFmpeg and restart.")),
         h("div", { class: "field" }, h("label", {}, "Transcripts"), h("span", { class: "muted" }, sys.whisper ? "Whisper found. New media is transcribed automatically." : "Optional: install Whisper (pip install -U openai-whisper) so Claude can edit by what's said.")),

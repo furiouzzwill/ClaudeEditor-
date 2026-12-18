@@ -1,7 +1,7 @@
 import { store } from "./state.js";
 import {
   clipDuration, clipEnd, mediaById, trackById, placeClip, splitAt, trimClip,
-  formatTimecode, snapToFrame, uid, speedOf, EFFECT_TYPES, applyOperation,
+  formatTimecode, snapToFrame, uid, speedOf, EFFECT_TYPES, applyOperation, rippleTrim, rollEdit,
 } from "/shared/timeline.js";
 import { GRAPHICS, graphicProps } from "/shared/graphics.js";
 
@@ -375,6 +375,23 @@ function draw() {
   ctx.lineTo(width, RULER_H + 0.5);
   ctx.stroke();
 
+  // Program In/Out marks
+  if (store.markIn != null || store.markOut != null) {
+    const a = store.markIn ?? 0;
+    const b = store.markOut ?? store.duration;
+    const x0 = Math.max(HEADER_W, xOf(a));
+    const x1 = Math.min(width, xOf(b));
+    if (x1 > x0) {
+      ctx.fillStyle = "rgba(90,142,209,0.10)";
+      ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
+      ctx.fillStyle = "rgba(90,142,209,0.55)";
+      ctx.fillRect(x0, RULER_H - 6, x1 - x0, 6);
+    }
+    ctx.fillStyle = "#8fb8ff";
+    if (store.markIn != null && xOf(a) >= HEADER_W) ctx.fillRect(xOf(a) - 1, 0, 2, RULER_H);
+    if (store.markOut != null && xOf(b) >= HEADER_W) ctx.fillRect(xOf(b) - 1, 0, 2, RULER_H);
+  }
+
   // Playhead
   const px = Math.round(xOf(store.playhead)) + 0.5;
   if (px >= HEADER_W) {
@@ -550,6 +567,21 @@ canvas.addEventListener("mousedown", (e) => {
   if (e.shiftKey || e.metaKey || e.ctrlKey) store.select(clip.id, { additive: true });
   else if (!store.selection.has(clip.id)) store.select(clip.id);
 
+  if (store.tool === "ripple" || store.tool === "roll") {
+    // Use the nearer edge of the clip.
+    const edge = hit.edge || (x - xOf(clip.start) < xOf(clipEnd(clip)) - x ? "left" : "right");
+    let left = null;
+    let right = null;
+    if (store.tool === "roll") {
+      const others = store.project.clips.filter((o) => o.trackId === clip.trackId && o.id !== clip.id);
+      if (edge === "right") (left = clip), (right = others.find((o) => Math.abs(o.start - clipEnd(clip)) < 1e-3));
+      else (right = clip), (left = others.find((o) => Math.abs(clipEnd(o) - clip.start) < 1e-3));
+    }
+    if (store.tool === "ripple" || (left && right)) {
+      drag = { type: store.tool, edge, clip: { ...clip }, left, right, base: store.project, startX: x, moved: false };
+      return;
+    }
+  }
   if (hit.edge) {
     drag = { type: "trim", edge: hit.edge, clip: { ...clip }, startX: x, moved: false };
   } else {
@@ -563,6 +595,7 @@ canvas.addEventListener("mousedown", (e) => {
       moved: false,
       ghosts: [],
       originTrack: clip.trackId,
+      duplicate: e.altKey, // Alt/Option-drag copies, like Premiere
     };
   }
 });
@@ -575,7 +608,15 @@ window.addEventListener("mousemove", (e) => {
     const hit = x > HEADER_W && y > RULER_H ? clipAt(x, y) : null;
     hover = hit ? { ...hit, snapT: frameSnap(snap(tOf(x), snapPoints())) } : null;
     canvas.style.cursor =
-      store.tool === "razor" && hit?.clip ? "crosshair" : hit?.edge ? "ew-resize" : y < RULER_H && x > HEADER_W ? "text" : "default";
+      store.tool === "razor" && hit?.clip
+        ? "crosshair"
+        : (store.tool === "ripple" || store.tool === "roll") && hit?.clip
+          ? "col-resize"
+          : hit?.edge
+            ? "ew-resize"
+            : y < RULER_H && x > HEADER_W
+              ? "text"
+              : "default";
     redraw();
     return;
   }
@@ -622,6 +663,19 @@ window.addEventListener("mousemove", (e) => {
     }));
     autoScroll(x);
     redraw();
+  } else if (drag.type === "ripple" || drag.type === "roll") {
+    const c = drag.clip;
+    const edgeT = drag.edge === "left" ? c.start : clipEnd(c);
+    const t = frameSnap(snap(edgeT + dx / pps, snapPoints(new Set([c.id]))));
+    drag.snapLine = t;
+    const delta = t - edgeT;
+    const next =
+      drag.type === "roll"
+        ? rollEdit(drag.base, drag.left.id, drag.right.id, delta)
+        : rippleTrim(drag.base, c.id, drag.edge === "left" ? "in" : "out", delta);
+    drag.preview = next;
+    store.project = { ...next, media: drag.base.media, chat: drag.base.chat };
+    store.emit("change", { reason: "preview" });
   } else if (drag.type === "trim") {
     const c = drag.clip;
     const media = c.mediaId && !c.hold ? mediaById(p, c.mediaId) : null;
@@ -655,10 +709,14 @@ window.addEventListener("mouseup", () => {
   const d = drag;
   drag = null;
   if (d.type === "move" && d.moved && d.ghosts.length) {
-    // Remove the moved clips, then place each one (overwriting what's under it).
-    let p = { ...store.project, clips: store.project.clips.filter((c) => !d.ids.includes(c.id)) };
-    for (const g of d.ghosts) p = placeClip(p, { ...g.clip, start: g.start, trackId: g.trackId });
+    // Remove the moved clips (unless duplicating), then place each one
+    // (overwriting what's under it).
+    let p = d.duplicate ? store.project : { ...store.project, clips: store.project.clips.filter((c) => !d.ids.includes(c.id)) };
+    for (const g of d.ghosts) p = placeClip(p, { ...g.clip, id: d.duplicate ? uid() : g.clip.id, start: g.start, trackId: g.trackId });
     store.commit(p);
+  } else if ((d.type === "ripple" || d.type === "roll") && d.moved && d.preview) {
+    store.project = d.base;
+    store.commit(d.preview);
   } else if (d.type === "trim" && d.moved && d.preview) {
     // Restore the pre-drag state so the undo snapshot is correct, then commit.
     const before = { ...store.project, clips: store.project.clips.map((o) => (o.id === d.clip.id ? d.clip : o)) };
@@ -721,9 +779,9 @@ canvas.addEventListener("dragover", (e) => {
   if (!lay || kind === "text" || kind === "fx" || kind === "graphics" || (kind === "video" && !media.hasVideo)) {
     lay = trackLayout().find((l) => l.track.kind === (media.hasVideo ? "video" : "audio") && l.track.id.endsWith("1"));
   }
-  const dur = media.duration;
+  const [rin, rout] = window.__draggingRange || [0, media.duration];
   const start = frameSnap(Math.max(0, snap(tOf(x), snapPoints())));
-  dropGhost = { trackId: lay.track.id, clip: { id: "ghost", trackId: lay.track.id, mediaId: media.id, start, in: 0, out: dur } };
+  dropGhost = { trackId: lay.track.id, clip: { id: "ghost", trackId: lay.track.id, mediaId: media.id, start, in: rin, out: rout } };
   redraw();
 });
 canvas.addEventListener("dragleave", () => {

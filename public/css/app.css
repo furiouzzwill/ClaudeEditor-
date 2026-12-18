@@ -52,6 +52,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #app.page-color .pool, #app.page-color .timeline-pane { display: none; }
 #app.page-color { grid-template-areas: "top top top" "pool viewer side" "tl tl tl"; }
 
+/* ---- source monitor ---- */
+.monitor-tabs { display: flex; gap: 2px; }
+.mon-tab { background: transparent; border: 0; padding: 2px 10px; border-radius: 5px; color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: .3px; text-transform: uppercase; cursor: pointer; }
+.mon-tab.active { background: var(--panel-3); color: var(--text); }
+.source-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 100; display: none; }
+.stage.source-mode { box-shadow: 0 0 0 2px #3d6fb0; }
+.source-bar { position: relative; height: 16px; margin: 0 12px 4px; background: var(--panel-3); border-radius: 4px; cursor: pointer; }
+.source-bar .sb-range { position: absolute; top: 0; bottom: 0; background: rgba(90, 142, 209, 0.25); border-radius: 4px; }
+.source-bar .sb-range.marked { background: rgba(90, 142, 209, 0.55); border-left: 2px solid #8fb8ff; border-right: 2px solid #8fb8ff; }
+.source-bar .sb-head { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #ff4d4f; }
+
 /* ---- page switch ---- */
 .page-switch { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
 .page-btn { background: transparent; border: 0; padding: 4px 14px; border-radius: 6px; cursor: pointer; color: var(--muted); font-weight: 600; }

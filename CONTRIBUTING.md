@@ -27,6 +27,8 @@ shared/graphics.js   Animated graphics templates (outro, subscribe, logo revealâ
 shared/custom.js     The custom animation format (layers + keyframes) the assistant
                      designs new animations in, with its validator and renderer.
 server/preview.js    Renders frames of a graphic for the assistant's design review.
+shared/color.js      Color grading math: grade â†’ 3D LUT (used by preview and export),
+                     curves, .cube parsing, auto balance
 shared/brand.js      The app's name (one place to change it)
 server/index.js      HTTP API
 server/media.js      Import pipeline: probe, proxy, thumbnails, waveform,
@@ -36,7 +38,9 @@ server/ai.js         Assistant: context building, prompt, output schema, dry run
 server/sfx.js        Built-in sound effects (synthesized with FFmpeg)
 server/jobs.js       Background job queue
 public/js/           The editor UI: timeline (canvas), viewer, inspector,
-                     media pool, assistant panel, dialogs
+                     media pool, assistant panel, dialogs, colorpage (Color page
+                     and scopes), colorgl (WebGL LUT preview), sourcemonitor,
+                     keymap (Premiere / Resolve shortcut layouts)
 test/                node:test unit tests
 ```
 

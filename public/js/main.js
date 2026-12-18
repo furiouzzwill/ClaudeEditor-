@@ -1,19 +1,21 @@
 import { store } from "./state.js";
 import { api } from "./api.js";
-import { toast, menu } from "./ui.js";
+import { toast, menu, h, modal } from "./ui.js";
+import { actionFor, currentLayout, setLayout, LAYOUTS, ACTION_LABELS, prettyKey } from "./keymap.js";
+import { openSource, setMode as setMonitor, sourceActive, sourceMediaId, shuttle as sourceShuttle, markIn as sourceMarkIn, markOut as sourceMarkOut, clearMarks as sourceClearMarks, edit as sourceEdit, step as sourceStep, stop as sourceStop } from "./sourcemonitor.js";
 import { ensureSounds } from "./sounds.js";
 import { redraw, zoomBy, zoomToFit } from "./timeline.js";
-import { togglePlay, pause, step } from "./viewer.js";
+import { togglePlay, pause, step, shuttle } from "./viewer.js";
 import * as inspector from "./inspector.js";
 import "./mediapool.js";
 import "./assistant.js";
-import "./colorpage.js";
+import { setPage } from "./colorpage.js";
 import { openImport, openExport, openSettings, openProjectsMenu } from "./dialogs.js";
 import { APP_NAME } from "/shared/brand.js";
 
 document.title = APP_NAME;
 document.getElementById("appName").textContent = APP_NAME;
-import { splitAt, removeClip, deleteRanges, clipEnd, uid, snapToFrame, applyOperation, EFFECT_TYPES, SOUND_EFFECTS, GRAPHICS } from "/shared/timeline.js";
+import { splitAt, removeClip, deleteRanges, deleteRange, clipEnd, uid, snapToFrame, applyOperation, EFFECT_TYPES, SOUND_EFFECTS, GRAPHICS, editPoints, trimToPlayhead, videoClipAt, srcAt } from "/shared/timeline.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -222,73 +224,150 @@ $("btnMarker").onclick = addMarker;
   });
 })();
 
-// ---- keyboard ------------------------------------------------------------------------------
+// ---- keyboard (Premiere Pro layout by default; see keymap.js) ----------------------------
+
+const fpsNow = () => store.project.settings.fps;
+const src = () => sourceActive();
+
+function clipUnderPlayhead() {
+  const p = store.project;
+  const t = store.playhead;
+  const sel = [...store.selection].map((id) => p.clips.find((c) => c.id === id)).find((c) => c && t >= c.start && t < clipEnd(c));
+  return sel || videoClipAt(p, t);
+}
+
+function liftOrExtract(ripple) {
+  const a = store.markIn;
+  const b = store.markOut;
+  if (a == null || b == null || b <= a) return toast("Mark an In (I) and Out (O) point on the timeline first.", { error: true });
+  store.commit(deleteRange(store.project, a, b, { ripple }));
+  store.markIn = store.markOut = null;
+  store.setPlayhead(a);
+  toast(`${ripple ? "Extracted" : "Lifted"} ${(b - a).toFixed(2)}s`, { ms: 1500 });
+}
+
+function trimQW(which) {
+  const p = store.project;
+  const t = snapToFrame(store.playhead, fpsNow());
+  const sel = [...store.selection].map((id) => p.clips.find((c) => c.id === id)).find((c) => c && t > c.start && t < clipEnd(c));
+  const c = sel || videoClipAt(p, t);
+  const next = trimToPlayhead(p, t, which, c?.trackId || null);
+  if (!next) return toast("Put the playhead inside a clip first.", { error: true });
+  store.commit(next);
+  if (which === "start" && c) store.setPlayhead(c.start);
+}
+
+const ACTIONS = {
+  playPause: () => (src() ? $("btnPlay").click() : togglePlay()),
+  shuttleForward: () => (src() ? sourceShuttle(1) : shuttle(1)),
+  shuttleBack: () => (src() ? sourceShuttle(-1) : shuttle(-1)),
+  stop: () => (src() ? sourceStop() : pause()),
+  frameBack: () => (src() ? sourceStep(-1) : step(-1)),
+  frameForward: () => (src() ? sourceStep(1) : step(1)),
+  secondBack: () => (src() ? sourceStep(-Math.round(fpsNow())) : step(-Math.round(fpsNow()))),
+  secondForward: () => (src() ? sourceStep(Math.round(fpsNow())) : step(Math.round(fpsNow()))),
+  prevEdit: () => {
+    pause();
+    const pts = editPoints(store.project).filter((x) => x < store.playhead - 1e-3);
+    store.setPlayhead(pts.length ? pts[pts.length - 1] : 0);
+  },
+  nextEdit: () => {
+    pause();
+    const x = editPoints(store.project).find((x) => x > store.playhead + 1e-3);
+    if (x != null) store.setPlayhead(x);
+  },
+  goStart: () => (src() ? $("btnStart").click() : (pause(), store.setPlayhead(0))),
+  goEnd: () => (src() ? $("btnEnd").click() : (pause(), store.setPlayhead(store.duration))),
+  markIn: () => (src() ? sourceMarkIn() : ((store.markIn = snapToFrame(store.playhead, fpsNow())), store.markOut != null && store.markOut <= store.markIn && (store.markOut = null))),
+  markOut: () => (src() ? sourceMarkOut() : ((store.markOut = snapToFrame(store.playhead, fpsNow())), store.markIn != null && store.markIn >= store.markOut && (store.markIn = null))),
+  clearInOut: () => (src() ? sourceClearMarks() : (store.markIn = store.markOut = null)),
+  gotoIn: () => store.markIn != null && store.setPlayhead(store.markIn),
+  gotoOut: () => store.markOut != null && store.setPlayhead(store.markOut),
+  markClip: () => {
+    const c = clipUnderPlayhead();
+    if (c) (store.markIn = c.start), (store.markOut = clipEnd(c));
+  },
+  lift: () => liftOrExtract(false),
+  extract: () => liftOrExtract(true),
+  insert: () => (sourceMediaId() ? sourceEdit("insert") : toast("Open a clip in the Source monitor first (double-click it in the media pool).", { ms: 3000 })),
+  overwrite: () => (sourceMediaId() ? sourceEdit("overwrite") : toast("Open a clip in the Source monitor first (double-click it in the media pool).", { ms: 3000 })),
+  matchFrame: () => {
+    const c = clipUnderPlayhead();
+    if (c?.mediaId) openSource(c.mediaId, srcAt(c, store.playhead));
+  },
+  toggleMonitor: () => setMonitor(store.viewerMode === "source" ? "program" : "source"),
+  addEdit: () => splitAtPlayhead(),
+  addEditAll: () => {
+    const t = snapToFrame(store.playhead, fpsNow());
+    const p = splitAt(store.project, t);
+    if (p.clips.length !== store.project.clips.length) store.commit(p);
+  },
+  rippleTrimPrev: () => trimQW("start"),
+  rippleTrimNext: () => trimQW("end"),
+  delete: () => (store.selection.size ? deleteSelection(false) : liftOrExtract(false)),
+  rippleDelete: () => (store.selection.size ? deleteSelection(true) : liftOrExtract(true)),
+  toolSelect: () => store.setTool("select"),
+  toolRazor: () => store.setTool("razor"),
+  toolRipple: () => store.setTool("ripple"),
+  toolRoll: () => store.setTool("roll"),
+  snapping: () => {
+    store.snapping = !store.snapping;
+    $("snapToggle").checked = store.snapping;
+    toast(`Snapping ${store.snapping ? "on" : "off"}`, { ms: 1200 });
+  },
+  marker: () => addMarker(),
+  zoomIn: () => zoomBy(1.5),
+  zoomOut: () => zoomBy(1 / 1.5),
+  zoomFit: () => zoomToFit(),
+  undo: () => store.undo(),
+  redo: () => store.redo(),
+  selectAll: () => store.select(store.project.clips.map((c) => c.id)),
+  deselect: () => store.select([]),
+  save: () => store.save().then(() => toast("Saved")),
+  import: () => openImport(),
+  export: () => openExport(),
+  pageEdit: () => setPage("edit"),
+  pageColor: () => setPage("color"),
+  help: () => openShortcuts(),
+};
 
 document.addEventListener("keydown", (e) => {
   if (!store.project) return;
   const tag = document.activeElement?.tagName;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(tag) || document.querySelector(".modal-backdrop")) return;
-  const mod = e.metaKey || e.ctrlKey;
-  const k = e.key;
-  if (mod && k.toLowerCase() === "z") {
-    e.preventDefault();
-    e.shiftKey ? store.redo() : store.undo();
-  } else if (mod && k.toLowerCase() === "y") {
-    e.preventDefault();
-    store.redo();
-  } else if (mod && k.toLowerCase() === "s") {
-    e.preventDefault();
-    store.save().then(() => toast("Saved"));
-  } else if (mod && k.toLowerCase() === "b") {
-    e.preventDefault();
-    splitAtPlayhead();
-  } else if (mod && k.toLowerCase() === "a") {
-    e.preventDefault();
-    store.select(store.project.clips.map((c) => c.id));
-  } else if (mod && k.toLowerCase() === "i") {
-    e.preventDefault();
-    openImport();
-  } else if (mod && k.toLowerCase() === "e") {
-    e.preventDefault();
-    openExport();
-  } else if (mod) {
-    return;
-  } else if (k === " ") {
-    e.preventDefault();
-    togglePlay();
-  } else if (k === "k" || k === "K") pause();
-  else if (k === "l" || k === "L") togglePlay();
-  else if (k === "ArrowLeft") {
-    e.preventDefault();
-    step(e.shiftKey ? -Math.round(store.project.settings.fps) : -1);
-  } else if (k === "ArrowRight") {
-    e.preventDefault();
-    step(e.shiftKey ? Math.round(store.project.settings.fps) : 1);
-  } else if (k === "Home") {
-    pause();
-    store.setPlayhead(0);
-  } else if (k === "End") {
-    pause();
-    store.setPlayhead(store.duration);
-  } else if (k === "Delete" || k === "Backspace") {
-    e.preventDefault();
-    deleteSelection(e.shiftKey);
-  } else if (k === "s" || k === "S") splitAtPlayhead();
-  else if (k === "b" || k === "B") store.setTool("razor");
-  else if (k === "v" || k === "V") store.setTool("select");
-  else if (k === "a" || k === "A") store.setTool("select");
-  else if (k === "m" || k === "M") addMarker();
-  else if (k === "n" || k === "N") {
-    store.snapping = !store.snapping;
-    $("snapToggle").checked = store.snapping;
-    toast(`Snapping ${store.snapping ? "on" : "off"}`, { ms: 1200 });
-  } else if (k === "=" || k === "+") zoomBy(1.5);
-  else if (k === "-" || k === "_") zoomBy(1 / 1.5);
-  else if (k === "Z" && e.shiftKey) zoomToFit();
-  else if (k === "Escape") store.select([]);
-  else return;
+  const action = actionFor(e);
+  if (!action || !ACTIONS[action]) return;
+  e.preventDefault();
+  ACTIONS[action]();
   redraw();
 });
+
+export function openShortcuts() {
+  const layout = currentLayout();
+  const byAction = {};
+  for (const [k, a] of Object.entries(LAYOUTS[layout].keys)) (byAction[a] ||= []).push(prettyKey(k));
+  const sel = h("select", { class: "input", style: { width: "auto" }, onchange: (e) => {
+    setLayout(e.target.value);
+    updateToolTitles();
+    m.close();
+    openShortcuts();
+  } }, ...Object.entries(LAYOUTS).map(([id, l]) => h("option", { value: id, selected: id === layout }, l.label)));
+  const rows = Object.entries(ACTION_LABELS)
+    .filter(([a]) => byAction[a])
+    .map(([a, label]) => h("div", { class: "job-row", style: { padding: "4px 0" } }, h("div", { class: "grow" }, label), h("div", { style: { fontFamily: "var(--mono)", fontSize: "12px" } }, [...new Set(byAction[a])].join("  ·  "))));
+  const m = modal("Keyboard shortcuts", [h("div", { class: "field" }, h("label", {}, "Layout"), sel), h("div", {}, rows)], { width: 620 });
+}
+
+function updateToolTitles() {
+  const keys = LAYOUTS[currentLayout()].keys;
+  const keyOf = (action) => Object.entries(keys).filter(([, a]) => a === action).map(([k]) => prettyKey(k))[0] || "";
+  const t = { select: ["Selection tool", "toolSelect"], razor: ["Razor / blade tool", "toolRazor"], ripple: ["Ripple edit tool: drag a clip edge, later clips follow", "toolRipple"], roll: ["Rolling edit tool: drag a cut between two clips", "toolRoll"] };
+  document.querySelectorAll(".tool").forEach((b) => {
+    const [label, action] = t[b.dataset.tool] || [];
+    if (label) b.title = `${label} (${keyOf(action)})`;
+  });
+}
+updateToolTitles();
 
 // ---- background jobs -------------------------------------------------------------------------
 

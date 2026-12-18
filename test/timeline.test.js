@@ -332,3 +332,44 @@ test(".cube parsing and set_grade", async () => {
   assert.equal(T.clipsOnTrack(p, "V1")[0].grade, undefined, "reset removes the grade");
   assert.throws(() => T.applyOperation(p, { op: "set_grade", clipId: first.id, grade: { lut: { id: "nope", strength: 1 } } }), /No LUT/);
 });
+
+// ---- Premiere-style editing ---------------------------------------------------------
+
+test("insertClip ripples everything after the insert point", () => {
+  let p = project();
+  p = T.applyOperation(p, { op: "add_text", start: 12, end: 14, text: "t", position: "bottom" });
+  p = T.insertClip(p, { trackId: "V1", mediaId: "m1", start: 5, in: 0, out: 3 });
+  assert.deepEqual(spans(p, "V1"), [[0, 5, 0], [5, 8, 0], [8, 23, 5]]);
+  assert.deepEqual(spans(p, "T1"), [[15, 17, 0]]);
+});
+
+test("rippleTrim out/in shortens and lengthens with no gaps", () => {
+  let p = T.splitAt(project(), 10);
+  const [a, b] = T.clipsOnTrack(p, "V1");
+  let q = T.rippleTrim(p, a.id, "out", -2);
+  assert.deepEqual(spans(q, "V1"), [[0, 8, 0], [8, 18, 10]]);
+  q = T.rippleTrim(p, a.id, "out", 3); // grows into source frames 10..13
+  assert.deepEqual(spans(q, "V1"), [[0, 13, 0], [13, 23, 10]]);
+  q = T.rippleTrim(p, b.id, "in", 4); // remove 4s from the head of b
+  assert.deepEqual(spans(q, "V1"), [[0, 10, 0], [10, 16, 14]]);
+  q = T.rippleTrim(p, b.id, "in", -3); // extend b's head by 3s
+  assert.deepEqual(spans(q, "V1"), [[0, 10, 0], [10, 23, 7]]);
+});
+
+test("rollEdit moves a cut without changing total length", () => {
+  const p = T.splitAt(project(), 10);
+  const [a, b] = T.clipsOnTrack(p, "V1");
+  const q = T.rollEdit(p, a.id, b.id, 2.5);
+  assert.deepEqual(spans(q, "V1"), [[0, 12.5, 0], [12.5, 20, 12.5]]);
+  assert.equal(T.timelineDuration(q), 20);
+  const r = T.rollEdit(p, a.id, b.id, -50);
+  assert.ok(T.clipsOnTrack(r, "V1")[0].out > 0, "clamped so the left clip keeps a frame");
+});
+
+test("Q/W trims and edit points", () => {
+  const p = project();
+  assert.deepEqual(spans(T.trimToPlayhead(p, 4, "start"), "V1"), [[0, 16, 4]]);
+  assert.deepEqual(spans(T.trimToPlayhead(p, 4, "end"), "V1"), [[0, 4, 0]]);
+  assert.equal(T.trimToPlayhead(p, 25, "end"), null);
+  assert.deepEqual(T.editPoints(T.splitAt(p, 7)), [0, 7, 20]);
+});

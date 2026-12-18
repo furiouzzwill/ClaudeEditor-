@@ -301,13 +301,16 @@ function syncTo(t, playing) {
     el.muted = vol === 0 || !media.hasAudio;
     el.volume = vol;
     const target = srcAt(clip, t);
-    const rate = speedOf(clip);
+    const shuttle = clock?.speed || 1;
+    const rate = Math.min(16, speedOf(clip) * Math.abs(shuttle));
     if (el.playbackRate !== rate) el.playbackRate = rate;
+    // Reverse shuttle (J) can't use native playback: it seeks frame by frame.
+    if (playing && shuttle < 0) playing = false;
     if (clip.hold) {
       if (!el.paused) el.pause();
       if (Math.abs(el.currentTime - target) > 0.01 && !el.seeking) el.currentTime = target;
     } else if (playing) {
-      if (Math.abs(el.currentTime - target) > 0.25 && !el.seeking) el.currentTime = target;
+      if (Math.abs(el.currentTime - target) > 0.25 * Math.max(1, shuttle) && !el.seeking) el.currentTime = target;
       if (el.paused) el.play().catch(() => {});
     } else {
       if (!el.paused) el.pause();
@@ -368,10 +371,10 @@ layers.addEventListener(
 
 function tick() {
   if (!clock) return;
-  const t = clock.p0 + (performance.now() - clock.t0) / 1000;
+  const t = clock.p0 + (clock.speed * (performance.now() - clock.t0)) / 1000;
   const end = store.duration;
-  if (t >= end) {
-    store.setPlayhead(end, { fromPlayback: true });
+  if (t >= end || t <= 0) {
+    store.setPlayhead(Math.max(0, Math.min(end, t)), { fromPlayback: true });
     pause();
     return;
   }
@@ -382,7 +385,7 @@ function tick() {
 export function play() {
   if (!store.project || clock) return;
   if (store.playhead >= store.duration - 0.05) store.setPlayhead(0);
-  clock = { t0: performance.now(), p0: store.playhead };
+  clock = { t0: performance.now(), p0: store.playhead, speed: 1 };
   store.playing = true;
   btnPlay.textContent = "⏸";
   syncTo(store.playhead, true);
@@ -401,6 +404,32 @@ export function togglePlay() {
   clock ? pause() : play();
 }
 
+// J/K/L shuttle: each press of L (forward) or J (reverse) doubles the speed,
+// up to 8x; pressing the other direction starts over at 1x that way.
+export function shuttle(dir) {
+  if (!store.project) return;
+  if (!clock) {
+    if (dir > 0 && store.playhead >= store.duration - 0.05) store.setPlayhead(0);
+    clock = { t0: performance.now(), p0: store.playhead, speed: dir };
+    store.playing = true;
+    btnPlay.textContent = "⏸";
+    raf = requestAnimationFrame(tick);
+  } else {
+    const same = Math.sign(clock.speed) === Math.sign(dir);
+    const speed = same ? Math.max(-8, Math.min(8, clock.speed * 2)) : dir;
+    clock = { t0: performance.now(), p0: store.playhead, speed };
+  }
+  syncTo(store.playhead, clock.speed > 0);
+  shuttleLabel();
+}
+function shuttleLabel() {
+  const sp = clock?.speed ?? 1;
+  btnPlay.textContent = !clock ? "▶" : sp === 1 ? "⏸" : `${sp > 0 ? "▶▶" : "◀◀"}${Math.abs(sp)}×`;
+}
+
+// Another component (the source monitor) can take over the transport buttons.
+export const transport = { override: null };
+
 export function step(frames) {
   pause();
   const f = 1 / (store.project?.settings.fps || 30);
@@ -410,7 +439,7 @@ export function step(frames) {
 store.on("playhead", ({ fromPlayback }) => {
   const fps = store.project?.settings.fps || 30;
   tcCurrent.textContent = formatTimecode(store.playhead, fps);
-  if (!fromPlayback && clock) clock = { t0: performance.now(), p0: store.playhead };
+  if (!fromPlayback && clock) clock = { t0: performance.now(), p0: store.playhead, speed: clock.speed };
   syncTo(store.playhead, !!clock);
 });
 
@@ -431,14 +460,15 @@ store.on("project", () => {
   }
 });
 
-document.getElementById("btnPlay").onclick = togglePlay;
-document.getElementById("btnBack").onclick = () => step(-1);
-document.getElementById("btnFwd").onclick = () => step(1);
-document.getElementById("btnStart").onclick = () => {
+const via = (name, fallback) => () => (transport.override?.[name] ? transport.override[name]() : fallback());
+document.getElementById("btnPlay").onclick = via("toggle", togglePlay);
+document.getElementById("btnBack").onclick = via("back", () => step(-1));
+document.getElementById("btnFwd").onclick = via("fwd", () => step(1));
+document.getElementById("btnStart").onclick = via("start", () => {
   pause();
   store.setPlayhead(0);
-};
-document.getElementById("btnEnd").onclick = () => {
+});
+document.getElementById("btnEnd").onclick = via("end", () => {
   pause();
   store.setPlayhead(store.duration);
-};
+});

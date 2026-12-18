@@ -6,6 +6,8 @@
 - **Tuned for your kind of video.** Pick a video type (general, unboxing / pack opening, gaming, vlog, tutorial, sports) and the assistant edits in that style.
 - **Clean animated graphics.** Outro end screens, subscribe & comment reminders, logo reveals, name tags and animated titles, using your own logo. Or describe a brand-new animation and the assistant designs it.
 - **Fun effects built in.** Zooms, shakes, flashes, holo shimmer, slow motion, freeze frames, bold titles and 8 sound effects.
+- **Premiere-style cutting.** Source monitor with In/Out, Insert/Overwrite, Lift/Extract, ripple and rolling edits, Q/W, J/K/L, with Premiere Pro keyboard shortcuts by default (or DaVinci Resolve's).
+- **DaVinci-style color.** A Color page with Lift/Gamma/Gain/Offset wheels, primaries, curves, .cube LUTs and live scopes. What you grade is exactly what you export.
 - **Runs locally** in your browser on Mac, Windows or Linux. You bring your own Anthropic API key.
 
 ![The editor: media pool, viewer, assistant panel and multi-track timeline](docs/screenshot.png)
@@ -66,6 +68,29 @@ Adding a new type means adding one entry to [`shared/presets.js`](shared/presets
 - Project formats: 16:9, 9:16, 4:5, 1:1 and 4K, at 23.976 to 60 fps
 - Export to H.264/AAC MP4 at draft, standard or high quality, rendered from your original files
 
+**Cutting (Premiere Pro workflow)**
+- **Source monitor:** double-click a clip in the media pool. Mark In (I) and Out (O), then Insert (`,`) or Overwrite (`.`) at the playhead, or drag the picture onto the timeline. Shift+2 switches between Source and Program.
+- **Timeline In/Out** (I/O, X marks a clip): Lift (`;`) leaves a gap, Extract (`'`) closes it.
+- **Tools:**
+  - Selection (V); Alt/Option-drag duplicates a clip
+  - Razor (C)
+  - Ripple edit (B): drag a clip edge, and later clips follow
+  - Rolling edit (N): drag the cut between two clips
+- **Q / W** ripple-trim the clip start or end to the playhead. Cmd/Ctrl+K adds an edit. ↑/↓ jump between edit points.
+- **J/K/L shuttle:** press L again for 2×, 4× and 8×; J plays backwards.
+- Choose the Premiere Pro or DaVinci Resolve layout under ⚙ Settings → Keyboard shortcuts, or press `?`.
+
+**Color (DaVinci-style)**: the ◐ Color page (Shift+5)
+- **Lift, Gamma, Gain and Offset color wheels**, each with a master level
+- **Primaries:** exposure, contrast and pivot, saturation, temperature, tint, highlights, shadows
+- **Curves** (Y, R, G, B)
+- **Creative .cube LUTs** with strength. Import them like any media.
+- **Scopes:** RGB parade, waveform, vectorscope (with skin-tone line) and histogram, live
+- **Clip strip** to move between shots
+- **Grade tools:** auto balance, bypass (Shift+D), copy and paste grades, apply to the same source or all clips
+- **Ask Claude** for a look ("cinematic", "warmer", "match these clips"). It sees before/after frames of its grade and refines it before you review.
+- Each grade compiles to one 3D LUT. The GPU preview and the FFmpeg export use the same table: measured within 1–2 levels out of 255 of each other.
+
 **Animated graphics** (from the 🎬 Graphics menu, or ask the assistant: "add an outro with my logo", "add a subscribe reminder")
 - **Outro / end screen:** your logo with an animated ring, a thank-you and subscribe button, plus "watch next" spaces where YouTube's end-screen cards go
 - **Subscribe / comment reminder:** a card pops up, a cursor clicks Subscribe and rings the bell, with a like & comment line
@@ -120,20 +145,25 @@ A 20-minute export with 60 cuts and a title took 9 min 6 s at standard quality, 
 
 ## Keyboard shortcuts
 
+The default layout follows Premiere Pro. Press `?` in the editor for the full list, or to switch to the DaVinci Resolve layout.
+
 | Key | Action |
 |---|---|
-| Space / K / L | Play-pause / pause / play |
-| ← → (Shift for 1 s) | Step one frame |
-| Home / End | Go to start / end |
-| S or Ctrl/Cmd+B | Split at playhead |
-| B / V | Blade tool / selection tool |
+| Space / J / K / L | Play-pause / shuttle back / stop / shuttle forward |
+| ← → (Shift for 1 s), ↑ ↓ | Step one frame; previous/next edit point |
+| I / O / X / Alt+X | Mark In / Out / clip / clear |
+| `,` / `.` | Insert / Overwrite from the Source monitor |
+| `;` / `'` | Lift / Extract |
+| Cmd/Ctrl+K, Q, W | Add edit; ripple trim start / end to playhead |
+| V / C / B / N | Selection / Razor / Ripple / Rolling edit tool |
+| S | Toggle snapping |
 | Delete / Shift+Delete | Delete / ripple delete |
-| M | Add marker (Alt+click a marker to remove it) |
-| N | Toggle snapping |
-| + / − / Shift+Z | Zoom in / out / fit |
-| Ctrl/Cmd+Z, Shift+Z | Undo, redo |
-| Ctrl/Cmd+I / E / S | Import / export / save |
-| Ctrl/Cmd+wheel | Zoom the timeline |
+| F, Shift+2 | Match frame; switch Source/Program |
+| Shift+4 / Shift+5 | Edit page / Color page |
+| Shift+D | Bypass grades (Color page) |
+| M | Add marker |
+| = / − / \\ | Zoom in / out / fit |
+| Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo, redo |
 
 ## Configuration
 

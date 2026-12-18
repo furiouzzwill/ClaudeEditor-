@@ -313,6 +313,101 @@ export function setClipSpeed(project, clipId, speed) {
   return updateClip(p, clipId, { speed });
 }
 
+// ---------------------------------------------------------------------------
+// Premiere-style editing
+// ---------------------------------------------------------------------------
+
+// Every edit point (clip starts and ends) on the timeline, sorted.
+export function editPoints(project) {
+  const pts = new Set([0]);
+  for (const c of project.clips) {
+    pts.add(Math.round(c.start * 1e6) / 1e6);
+    pts.add(Math.round(clipEnd(c) * 1e6) / 1e6);
+  }
+  return [...pts].sort((a, b) => a - b);
+}
+
+// Insert edit: open a gap at t on all tracks, then place the clip there.
+export function insertClip(project, clip) {
+  const d = clipDuration(clip);
+  const p = insertGap(project, clip.start, d);
+  return placeClip(p, clip);
+}
+
+// Ripple trim: change a clip's in or out point and shift everything after it
+// (on all tracks) so no gap is left. `delta` is in timeline seconds:
+// for "out", +delta lengthens the tail; for "in", +delta removes from the head.
+export function rippleTrim(project, clipId, edge, delta) {
+  const c = project.clips.find((x) => x.id === clipId);
+  if (!c || !delta) return clone(project);
+  const sp = speedOf(c);
+  const m = c.mediaId && !c.hold ? mediaById(project, c.mediaId) : null;
+  const minDur = 1 / (project.settings?.fps || 30);
+  if (edge === "out") {
+    const maxGrow = m ? (m.duration - c.out) / sp : Infinity;
+    delta = Math.max(-(clipDuration(c) - minDur), Math.min(maxGrow, delta));
+    const oldEnd = clipEnd(c);
+    if (delta < 0) return deleteRange(project, oldEnd + delta, oldEnd, { ripple: true });
+    let p = insertGap(project, oldEnd, delta);
+    const t = p.clips.find((x) => x.id === clipId);
+    t.out += delta * (m ? sp : 1);
+    return p;
+  }
+  // edge === "in"
+  const maxGrow = m ? c.in / sp : Infinity; // how far the head can extend
+  delta = Math.max(-maxGrow, Math.min(clipDuration(c) - minDur, delta));
+  if (delta > 0) {
+    // Remove the head and close the gap: the clip keeps its start time.
+    const start = c.start;
+    let p = deleteRange(project, start, start + delta, { ripple: true });
+    // deleteRange split the clip at start+delta and removed the head piece;
+    // the remaining piece now starts at `start`.
+    return p;
+  }
+  const d = -delta;
+  const start = c.start;
+  let p = insertGap(project, start, d);
+  const t = p.clips.find((x) => x.id === clipId);
+  t.start = start;
+  if (m) t.in -= d * sp;
+  else t.out += d;
+  return p;
+}
+
+// Rolling edit: move the cut between two adjacent clips on one track by
+// delta seconds (the left clip's out and the right clip's in move together).
+export function rollEdit(project, leftId, rightId, delta) {
+  const p = clone(project);
+  const L = p.clips.find((x) => x.id === leftId);
+  const R = p.clips.find((x) => x.id === rightId);
+  if (!L || !R || !delta) return p;
+  const minDur = 1 / (p.settings?.fps || 30);
+  const ml = L.mediaId && !L.hold ? mediaById(p, L.mediaId) : null;
+  const mr = R.mediaId && !R.hold ? mediaById(p, R.mediaId) : null;
+  const spl = speedOf(L);
+  const spr = speedOf(R);
+  const maxRight = Math.min(ml ? (ml.duration - L.out) / spl : Infinity, clipDuration(R) - minDur);
+  const maxLeft = Math.min(mr ? R.in / spr : Infinity, clipDuration(L) - minDur);
+  delta = Math.max(-maxLeft, Math.min(maxRight, delta));
+  L.out += delta * (ml ? spl : 1);
+  R.start += delta;
+  if (mr) R.in += delta * spr;
+  else R.out -= delta;
+  return p;
+}
+
+// Q / W: ripple-trim the clip under the playhead (on `trackId`, or the top
+// video clip) from its start up to t (Q) or from t to its end (W).
+export function trimToPlayhead(project, t, which, trackId = null) {
+  const c = trackId
+    ? project.clips.find((x) => x.trackId === trackId && t > x.start + EPS && t < clipEnd(x) - EPS)
+    : videoClipAt(project, t);
+  if (!c) return null;
+  return which === "start"
+    ? deleteRange(project, c.start, t, { ripple: true })
+    : deleteRange(project, t, clipEnd(c), { ripple: true });
+}
+
 // The video clip showing at time t (top-most video track first).
 export function videoClipAt(project, t) {
   for (const tr of project.tracks.filter((x) => x.kind === "video")) {
